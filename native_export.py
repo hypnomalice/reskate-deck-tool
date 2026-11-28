@@ -133,7 +133,9 @@ def export_zip(projects, destination, progress=lambda message: None, *, title, a
                     f'{title}\n\nInstall this ZIP through the ReSkate launcher, or extract its {name} folder into Mods. '
                     'Keep one current SDEC core enabled at number 1 (the very top) of your mod list.\n'
                     'Use SDEC 3.6.0 or newer for per-layer holographic finishes; other effects retain their existing core requirements.\n'
-                    'Shaker physics is supplied by SDEC; pieces share one plane.\n'
+                    + ('Disc Tattoo requires SDEC 3.6.1 or newer.\n'
+                       if any(p.get('mode') == 'cd' for p in projects) else '')
+                    + 'Shaker physics is supplied by SDEC; pieces share one plane.\n'
                     'SDEC is a separate required install; it is not bundled with Deck Tool or deck exports.\n'
                     'https://thunderstore.io/c/reskate/p/IdolRiot/Sofis_Deck_Effect_Core/\n')
                 zipped.writestr(name+'/DECK TOOL README.txt', readme)

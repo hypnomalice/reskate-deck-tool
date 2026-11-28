@@ -38,7 +38,7 @@ def settings(value=None):
     return result
 
 def enabled(project):
-    return project.get('mode')=='cd' or project.get('mode')=='ghost' and settings(project.get('cd'))['enabled']
+    return project.get('mode') in ('cd','legacy_cd') or project.get('mode')=='ghost' and settings(project.get('cd'))['enabled']
 
 def marker(value):
     value=settings(value)
@@ -91,7 +91,7 @@ def mip_payload(atlas):
     return b''.join(levels),sizes
 
 def lossless_archive(data,atlases):
-    """Replace only chunks whose exact encoded payload hash belongs to a CD atlas."""
+    """Replace each selected artwork chunk with its lossless atlas."""
     from fbmod_compat import Archive,unpack,pack as cas_pack
     import deck_archive
     a=Archive(data);found=set()
@@ -101,7 +101,9 @@ def lossless_archive(data,atlases):
         if len(raw) not in (144,180) or struct.unpack_from('<HH',raw,22) not in ((512,4096),(2048,4096)):continue
         chunk=a.find(3,str(uuid.UUID(bytes_le=raw[40:56])))
         if chunk is None:continue
-        key=hashlib.sha256(unpack(a.blobs[chunk])).hexdigest()
+        key = a.key(chunk)[1]
+        if key not in atlases and any(len(candidate) == 64 for candidate in atlases):
+            key = hashlib.sha256(unpack(a.blobs[chunk])).hexdigest()
         if key not in atlases:continue
         if struct.unpack_from('<HH',raw,22)!=atlases[key].size:
             raise ValueError('Artwork atlas dimensions differ from its texture header.')
@@ -115,7 +117,7 @@ def lossless_archive(data,atlases):
         a.descriptors[chunk]=bytearray(desc);a.blobs[chunk]=blob
         assert unpack(a.blobs[chunk])==payload
         found.add(key)
-    if found!=set(atlases):raise ValueError('CD depth transport could not identify every selected artwork texture.')
+    if found!=set(atlases):raise ValueError('Lossless transport could not identify every selected artwork texture.')
     return a.bytes()
 
 def motion_offset(height_value, strength, view_x, *, legacy=False):

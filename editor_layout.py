@@ -65,14 +65,7 @@ def install(w):
     w.artwork_scroll=scroll(artwork);w.inspector_tabs.addTab(w.artwork_scroll,'Artwork')
     w.inspector_tabs.addTab(w.inspectors,'Effect')
     finish=QWidget();fin=QVBoxLayout(finish);fin.setContentsMargins(14,14,14,14);fin.setSpacing(12)
-    w.cd_surface_box=QGroupBox('CD surface');layout=QVBoxLayout(w.cd_surface_box)
-    for control in [w.cd_clear,w.cd_controls['sheen_strength'],w.cd_backing]:layout.addWidget(control)
-    extra_toggle=QToolButton();extra_toggle.setText('Surface details');extra_toggle.setCheckable(True);extra_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon);extra_toggle.setArrowType(Qt.RightArrow);layout.addWidget(extra_toggle)
-    extra=QWidget();extra_layout=QVBoxLayout(extra);extra_layout.setContentsMargins(0,8,0,0)
-    for key in ('rim_strength','boundary_strength','scratch_strength','scratch_amount'):extra_layout.addWidget(w.cd_controls[key])
-    w.cd_controls['scratch_amount'].spin.setSuffix(' lines');extra.setVisible(False)
-    def details(opened):extra.setVisible(opened);extra_toggle.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
-    extra_toggle.toggled.connect(details);layout.addWidget(extra);fin.addWidget(w.cd_surface_box);fin.addWidget(w.surface_box)
+    fin.addWidget(w.surface_box)
     # Wood is a finish, not a required artwork-input step.
     for group in w.settings.findChildren(QGroupBox):
         if group.title()=='Wood':fin.addWidget(group)

@@ -19,7 +19,19 @@ from app_version import APP_VERSION
 from tutorials import open_guide
 
 BG, FIELD, TEXT, MUTED = '#242629', '#33373d', '#e3e5e8', '#aeb4be'
-MODES = {'gif': 'Animated / GIF', 'classic': 'Lenticular', 'depth': 'Depth Map', 'layers': 'Parallax (2–3 images)', 'ghost': 'Ghost Rare', 'metal':'Metallic Flakes', 'ink':'Ink Flow', 'window':'Impossible Window', 'liquid':'Liquid Bottle', 'neon':'Neon', 'cd':'CD Hologram','eink':'E-Ink','glitch':'Hologram Glitch','glass':'Glass','case':'Clear Case','crystal':'Crystal','jiggle':'Artwork Springs','shaker':'Shaker in Glass'}
+MODES = {'gif': 'Animated / GIF', 'classic': 'Lenticular', 'depth': 'Depth Map', 'layers': 'Parallax (2–3 images)', 'ghost': 'Ghost Rare', 'metal':'Metallic Flakes', 'ink':'Ink Flow', 'window':'Impossible Window',  'neon':'Neon', 'cd':'Disc Tattoo','eink':'E-Ink','glitch':'Hologram Glitch','glass':'Glass','case':'Clear Case','crystal':'Crystal','jiggle':'Artwork Springs','shaker':'Shaker in Glass'}
+
+
+def migrate_legacy_liquid(deck):
+    if deck.get('mode') == 'liquid':
+        legacy = deck.get('liquid') or {}
+        deck['mode'] = 'glass'
+        deck['glass'] = {
+            'finish': 'liquid',
+            'liquid_colour': legacy.get('colour', '#9630d8'),
+            'viscosity': legacy.get('thickness', .26),
+        }
+
 APP_NAME = 'ReSkate Deck Tool'
 QUOTES = [
     'shoutouts shwang',
@@ -804,6 +816,7 @@ class Creator:
             if not decks:
                 raise ValueError('No decks found in this workspace.')
             for deck in decks:
+                migrate_legacy_liquid(deck)
                 if deck['mode'] not in MODES or len(deck['images']) != 2:
                     raise ValueError('Invalid deck settings.')
                 deck['images'] = [str((Path(path).parent/p).resolve()) if p else None for p in deck['images']]

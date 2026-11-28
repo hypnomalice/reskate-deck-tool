@@ -1,6 +1,6 @@
-# Using Deck Tool 1.10.0
+# Using Deck Tool 1.12.0
 
-1. Install SDEC 3.5.0 or newer and keep one copy enabled first in ReSkate's mod list.
+1. Install SDEC 3.6.1 or newer and keep one copy enabled first in ReSkate's mod list.
 2. Extract the Windows tool ZIP and open ReSkate Deck Tool.exe.
 3. Add a deck, choose its effect and select artwork. Save the project to keep settings and image paths.
 4. Choose Mod ZIP, Install to game, or FBMOD. ZIP/direct installation asks for your game folder and a compatible Studio reskate_cli.exe on first use. The compiler must support `--board-loader-from-core` and is installed separately.
@@ -19,3 +19,13 @@ Preview lighting, glass reflections and shape are approximate. Check authored de
 ## Per-layer holographic parallax (1.11.0)
 
 In Effect > Parallax layer finishes, choose Normal or Holographic for each image layer. Strength is independent for every layer. Light artwork keeps dark backing normal; Whole layer coats all visible artwork; Mask PNG uses white, black and grey for full, zero and partial foil. The mask follows that layer’s placement. Use SDEC 3.6.0 or newer. See [the full guide](per-layer-holographic.md).
+
+## Disc Tattoo
+
+Select Disc Tattoo, then choose Full disc or Corner disc in Effect. Set disc colour, artwork softness and foil strength. A foil mask follows artwork placement. White shows full foil, black suppresses foil and grey gives partial foil. Full discs offer a choice of centre hub. Choose Focused Reflections under Disc response for a sharper highlight and clearer artwork in the bright rainbow bands. Artwork visibility controls whether the print is faintly visible or shows only in reflections.
+
+For depth, choose Depth mask and add the map under Artwork. Set the range in millimetres and choose whether white or black is foreground. Use the viewing angle control to check the foil and apparent depth.
+
+## Liquid in Glass
+
+Choose Glass, then Liquid in glass. The editor uses the artwork as the bottom label and offers liquid colour, opacity, viscosity and rim width. Use File → Enable legacy effects to show CD Hologram [Legacy] and Liquid Bottle [Legacy] in the effect picker. Existing projects open with their saved effect.

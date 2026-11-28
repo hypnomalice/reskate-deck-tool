@@ -121,9 +121,30 @@ def export_pack(projects,dest,progress=lambda message:None,*,title="Lenticular D
         if project.get('mode')=='eink':
             project.setdefault('wood_tint','#363936')
         if project.get('mode')=='cd':
-            project['mode']='ghost';project.setdefault('cd',{})['enabled']=True
+            import disc_tattoo
+            cfg = disc_tattoo.project_settings(project)
+            if cfg['depth_mode'] == 'mask' and not project['images'][1]:
+                raise ValueError('Choose a depth mask for Disc Tattoo or select Flat artwork.')
+            sources = [*project['images'], cfg['foil_mask']]
+            if Path(dest).resolve() in [Path(path).resolve() for path in sources if path]:
+                raise ValueError('Choose a separate output file.')
+            project['mode'] = 'ghost'
+            project['cd'] = dict(cfg, enabled=True)
+            project['_disc_tattoo'] = True
+            if cfg['depth_mode'] == 'flat':
+                project['images'][1] = None
+        elif project.get('mode') == 'legacy_cd':
+            project['mode'] = 'ghost'
+            project['cd'] = dict(project.get('legacy_cd') or {}, enabled=True)
     with tempfile.TemporaryDirectory(prefix='lenticular-framing-') as scratch:
         for number, project in enumerate(projects):
+            if project.get('_disc_tattoo'):
+                cfg = project['cd']
+                mask = disc_tattoo.frame_mask(project, cfg)
+                if cfg['foil_mask']:
+                    target = Path(scratch)/f'{number}-disc-foil.png'
+                    mask.save(target)
+                    cfg['foil_mask'] = str(target)
             if project.get('mode')=='layers':
                 import layer_finish
                 cfg=layer_finish.settings(project.get('layer_finishes'))
@@ -203,7 +224,8 @@ def export_pack(projects,dest,progress=lambda message:None,*,title="Lenticular D
             if len(placements) != 2:
                 raise ValueError('Two image placements are required.')
             for index, path in enumerate(originals):
-                if not path and project.get('mode') in ('metal','neon','glitch','glass','case','crystal','jiggle') and index==1:
+                if not path and index == 1 and (project.get('_disc_tattoo') or
+                        project.get('mode') in ('metal','neon','glitch','glass','case','crystal','jiggle')):
                     continue
                 fit = background_fit if background_fit and index==1 else project.get('fit','Stretch')
                 image = image_placement.frame(path, fit, project.get('background','#ffffff'),
@@ -224,7 +246,7 @@ def _export_pack(projects,dest,progress=lambda message:None,*,title="Lenticular 
     title=validate_name(title)
     if '\0' in author:raise ValueError('Author cannot contain a null character.')
     names=set();decks=[]
-    import cd_finish,hashlib
+    import cd_finish,uuid
     cd_atlases={}
     import surface_finish,layer_finish
     base_encode=globals()['encode']
@@ -237,7 +259,9 @@ def _export_pack(projects,dest,progress=lambda message:None,*,title="Lenticular 
         if lossless:image=image.convert('RGBA')
         if lossless:options['mipmaps']=False
         payload=base_encode(image,progress,**options)
-        if lossless:cd_atlases[hashlib.sha256(payload).hexdigest()]=image
+        if lossless and not _texture_only:
+            identity = uuid.uuid5(uuid.NAMESPACE_URL, 'reskate/lenticular/deck/'+name.casefold())
+            cd_atlases[str(uuid.uuid5(identity, 'chunk/14'))] = image
         return payload
 
     for number,project in enumerate(projects,1):
@@ -333,6 +357,16 @@ def _export_pack(projects,dest,progress=lambda message:None,*,title="Lenticular 
                 else:
                     texture=encode(layer_atlas.pack(front,back,strength,motion,lens,reverse,**finish_options),progress)
                     views=depth_views.layer_views(front,back,strength,motion,reverse,progress,view_count=2)
+            elif project.get('_disc_tattoo'):
+                import disc_tattoo
+                cfg = project['cd']
+                mask = Image.open(cfg['foil_mask']).convert('L') if cfg['foil_mask'] else Image.new('L', (512, 2048), 255)
+                depth = depth_views.depth_image(b, fit) if b else None
+                packed = disc_tattoo.pack(artwork(a, fit, background), depth, cfg, mask)
+                texture = encode(packed, progress, mipmaps=False)
+                from effect_preview import AtlasPreview
+                preview = AtlasPreview(packed, 'cd')
+                views = [preview.render(angle, (192, 768)) for angle in (-.4, .4)]
             else:
                 image=artwork(a,fit,background)
                 depth=depth_views.depth_image(b,fit,invert=settings.get('invert',False))

@@ -1,6 +1,6 @@
-# ReSkate Deck Tool 1.11.0
+# ReSkate Deck Tool 1.12.0
 
-Create and export effect decks for ReSkate. Install **SDEC 3.6.0 or newer** separately and keep one copy enabled first in your mod list. Deck exports contain artwork and settings; SDEC supplies the shared effects and motion controllers.
+Create and export effect decks for ReSkate. Install **SDEC 3.6.1 or newer** separately and keep one copy enabled first in your mod list. Deck exports contain artwork and settings; SDEC supplies the shared effects and motion controllers.
 
 ## Windows download
 
@@ -10,7 +10,15 @@ Choose **Mod ZIP**, **Install to game**, or **FBMOD** in Export as. On the first
 
 Import a generated ZIP through the ReSkate launcher, or extract its single mod folder into Mods. Close the game and launcher before direct installation. The tool backs up intact exports before updating them and refuses to replace unrelated or edited files.
 
-Download [SDEC from Thunderstore](https://thunderstore.io/c/reskate/p/IdolRiot/Sofis_Deck_Effect_Core/). If Thunderstore has not yet updated to 3.6.0, the matching [SDEC 3.6.0 ZIP is also attached to this release](https://github.com/hypnomalice/reskate-deck-tool/releases/download/v1.11.0/IdolRiot-Sofis_Deck_Effect_Core-3.6.0.zip). Update your existing core and keep one copy enabled. A deck recipient needs ReSkate, SDEC and the exported deck pack; they do not need Deck Tool or the compiler.
+Download [SDEC from Thunderstore](https://thunderstore.io/c/reskate/p/IdolRiot/Sofis_Deck_Effect_Core/). Update your existing core and keep one copy enabled. A deck recipient needs ReSkate, SDEC and the exported deck pack; they do not need Deck Tool or the compiler.
+
+## Disc Tattoo
+
+Choose a full or corner disc with angle-dependent foil and groove highlights. Use a grayscale foil mask to control coverage. Choose flat art or upload a depth map and set the depth range and which end of the mask is near. Disc Tattoo requires SDEC 3.6.1.
+
+Choose **Focused Reflections** under **Effect → Disc response** for sharper reflected highlights and clearer artwork in bright rainbow bands. **Artwork visibility** can keep the print faintly visible or reveal it only in reflections.
+
+Use **Glass → Liquid in glass** for liquid decks. **File → Enable legacy effects** reveals **CD Hologram [Legacy]** and **Liquid Bottle [Legacy]**. Older projects open with their saved effect.
 
 ## Per-layer holographic parallax
 
@@ -32,7 +40,7 @@ The moving preview runs the same Luau solver as SDEC. **Shake preview** applies 
 
 ## Other effects
 
-Animated/GIF, lenticular, depth map, parallax, Ghost Rare, metallic flakes, ink flow, impossible window, liquid bottle, neon, CD hologram, E-ink, holographic glitch, glass, clear case, crystal and artwork springs remain available. Finish options include surface sheen and holographic coating.
+Animated/GIF, lenticular, depth map, parallax, Ghost Rare, metallic flakes, ink flow, impossible window, neon, Disc Tattoo, E-ink, holographic glitch, glass, clear case, crystal and artwork springs remain available. Finish options include surface sheen and holographic coating.
 
 ## Projects and compatibility
 
@@ -40,4 +48,4 @@ Save a project to retain image paths, placement and effect settings. Re-export t
 
 The release was checked on Windows x64 with the current ReSkate Dev installation. Cross-platform behavior and general multiplayer visibility have not been established. FitCheck capture of transparent decks is a known limitation. The preview is a guide; inspect your deck in-game before sharing it.
 
-See [usage instructions](docs/USAGE.md), [1.11.0 release notes](docs/release-1.11.0.md), and [Windows source build instructions](docs/build-windows.md). Licences and third-party notices accompany the download. Older release notes are retained in docs for historical reference.
+See [usage instructions](docs/USAGE.md), [1.12.0 release notes](docs/release-1.12.0.md), and [Windows source build instructions](docs/build-windows.md). Licences and third-party notices accompany the download. Older release notes are retained in docs for historical reference.

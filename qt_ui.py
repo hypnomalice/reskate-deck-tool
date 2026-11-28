@@ -12,7 +12,7 @@ import numpy as np
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, Signal, QSettings, QObject, QEvent
+from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, Signal, QSettings, QObject, QEvent, QSignalBlocker
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPalette, QImage
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QFormLayout, QLabel, QPushButton, QToolButton, QLineEdit, QComboBox, QSlider,
@@ -27,6 +27,9 @@ import preview_depth
 import live_placement
 import board_preview
 import cd_finish
+import disc_tattoo
+import disc_tattoo_ui
+import legacy_effects_ui
 import surface_finish
 from effect_preview import AtlasPreview
 from app_version import APP_VERSION
@@ -270,7 +273,6 @@ def default_deck(name='My Deck'):
         background_fit='Crop to fill',background='#ffffff',thumbnail=None,
         placement=[dict(zoom=1,x=0,y=0),dict(zoom=1,x=0,y=0)],
         depth=dict(strength=.04,convergence=.5,bands=1,invert=False),
-        liquid=dict(colour='#9630d8',cloudiness=.15,depth=.09,amount=.5),
         animation=dict(quality=2),wood_tint=None,wood_intensity=1)
 
 
@@ -285,6 +287,8 @@ class Creator(QMainWindow):
         self.setStyleSheet(THEME)
         self.decks = [default_deck()]
         self.selected = 0
+        self.legacy_effects_enabled = QSettings('hypnomalice','ReSkate Deck Tool').value(
+            'effects/enable_legacy', False, type=bool)
         self.loading = self.busy = self.worker = False
         self.events = queue.Queue()
         self.revision = 0
@@ -375,9 +379,9 @@ class Creator(QMainWindow):
         for source in decks:
             deck = default_deck()
             deck.update(source)
-            if deck.get('mode')=='ghost' and deck.get('cd',{}).get('enabled'):deck['mode']='cd'
+            legacy_effects_ui.normalize_project(deck, Path(path).parent)
             deck['lenticular']=source.get('lenticular',True)
-            if deck['mode'] not in MODES or len(deck['images'])!=2:
+            if deck['mode'] not in (MODES | legacy_effects_ui.MODES) or len(deck['images'])!=2:
                 raise ValueError('Invalid deck settings.')
             deck['images'] = [str((Path(path).parent/p).resolve()) if p else None for p in deck['images']]
             deck['extra_images']=[str((Path(path).parent/p).resolve()) for p in deck.get('extra_images',[])]
@@ -388,6 +392,8 @@ class Creator(QMainWindow):
                 if piece.get('image'):piece['image']=str((Path(path).parent/piece['image']).resolve())
             if deck.get('thumbnail'):
                 deck['thumbnail'] = str((Path(path).parent/deck['thumbnail']).resolve())
+            if deck.get('cd', {}).get('foil_mask'):
+                deck['cd']['foil_mask'] = str((Path(path).parent / deck['cd']['foil_mask']).resolve())
             for cfg in deck.get('layer_finishes',{}).values():
                 if cfg.get('mask'):cfg['mask']=str((Path(path).parent/cfg['mask']).resolve())
             for cfg in deck.get('ghost',{}).values():
@@ -419,7 +425,7 @@ class Creator(QMainWindow):
         try:
             for d in projects:
                 engine.validate_name(d['name'])
-                if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not all(d['images'])):
+                if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not (d['mode']=='cd' and disc_tattoo.project_settings(d)['depth_mode']=='flat') and not all(d['images'])):
                     raise ValueError('Choose the images for '+d['name']+'.')
             if len({engine.validate_name(d['name']).casefold() for d in projects})!=len(projects):
                 raise ValueError('Give each deck a different name.')
@@ -723,7 +729,7 @@ class Creator(QMainWindow):
         form = QFormLayout()
         self.name,self.author = QLineEdit(),QLineEdit()
         self.mode = QComboBox()
-        self.mode.addItems(MODES.values())
+        self.refresh_effect_choices(self.current()['mode'])
         self.mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.mode.setMinimumContentsLength(12)
         self.name.textEdited.connect(self.rename)
@@ -998,38 +1004,8 @@ class Creator(QMainWindow):
         self.neon_tolerance=Adjustment('Colour tolerance',15,0,100,tip='Include colours close to the selected glow colour.')
         self.neon_brightness=Adjustment('Neon brightness',100,0,100,tip='100% matches the approved Neon C test. Black areas of the mask never glow.')
         for control in (self.neon_tolerance,self.neon_brightness):effects.addWidget(control);control.changed.connect(self.changed)
-        self.cd_box=QGroupBox('CD hologram')
-        cd_form=QFormLayout(self.cd_box)
-        self.cd_finish=QComboBox();self.cd_finish.addItems(list(cd_finish.FINISHES.values()))
-        self.cd_layout=QComboBox();self.cd_layout.addItems(['Full CD art','Corner CD art'])
-        self.cd_colours=QComboBox();self.cd_colours.addItems(['Separate artwork colours','Match disc colours'])
-        for label,control in [('Background finish',self.cd_finish),('Disc layout',self.cd_layout),('Artwork colours',self.cd_colours)]:
-            control.currentIndexChanged.connect(self.changed);cd_form.addRow(label,control)
-        self.cd_optics=QComboBox();self.cd_optics.addItems(list(cd_finish.OPTICS.values()))
-        self.cd_optics.currentIndexChanged.connect(self.changed);cd_form.addRow('Reflection response',self.cd_optics)
-        self.cd_clear=QCheckBox('Clear-layer white sheen');self.cd_clear.toggled.connect(self.changed);cd_form.addRow(self.cd_clear)
-        self.cd_backing=QCheckBox('Stronger backing rainbow');self.cd_backing.toggled.connect(self.changed);cd_form.addRow(self.cd_backing)
-        self.cd_controls={}
-        self.normal_path=''
-        self.normal_style=QComboBox();self.normal_style.addItems(['Default disc tracks','Custom normal map','Off']);self.normal_style.currentIndexChanged.connect(self.changed);cd_form.addRow('Surface texture',self.normal_style)
-        self.normal_name=QLabel('No normal map');self.normal_name.setWordWrap(True)
-        normal_upload=QPushButton('Add normal map…');normal_upload.clicked.connect(self.choose_normal_map)
-        normal_remove=QPushButton('Remove normal map');normal_remove.clicked.connect(lambda:self.choose_normal_map(clear=True))
-        cd_form.addRow(normal_upload,normal_remove);cd_form.addRow(self.normal_name)
-        self.normal_link=QCheckBox('Link normal map to artwork placement');self.normal_link.setChecked(True)
-        self.normal_flip=QCheckBox('Flip normal map green channel')
-        for control in (self.normal_link,self.normal_flip):control.toggled.connect(self.changed);cd_form.addRow(control)
-        self.normal_controls={}
-        for key,title,default,minimum,maximum in [('strength','Normal map strength',100,0,400),('zoom','Normal map size',100,1,2000),('x','Normal map horizontal position',0,-500,500),('y','Normal map vertical position',0,-500,500),('rotation','Normal map rotation',0,-360,360)]:
-            control=Adjustment(title,default,minimum,maximum);control.changed.connect(self.changed);cd_form.addRow(control);self.normal_controls[key]=control
-        self.normal_style.currentIndexChanged.connect(self.normal_mode_changed)
-        self.normal_mode_changed()
-        normal_hint=QLabel('Default disc tracks follow the full/corner layout. Choose Custom to place your own tangent-space normal image, or Off for a smooth surface. Requires the experimental normal-map renderer; released SDEC ignores this layer. Lighting preview is approximate.')
-        normal_hint.setWordWrap(True);cd_form.addRow(normal_hint)
-        for key,title,default,maximum in [('depth_strength','Artwork depth movement',120,200),('faint_visibility','Faint artwork visibility',18,100),('sheen_strength','Clear-layer sheen strength',100,200),('rim_strength','Clear rim strength',0,400),('boundary_strength','Recording-area boundary',0,400),('scratch_strength','Scratch strength',0,400),('scratch_amount','Scratch amount',2,4)]:
-            control=Adjustment(title,default,0,maximum);control.changed.connect(self.changed);cd_form.addRow(control);self.cd_controls[key]=control
-        cd_help=QLabel('Choose a full disc or a clipped corner, then its backing and reflection response. Surface details are optional; 100% is the tested strength. Depth movement preserves the source map; 120% uses the accepted centred relief. Requires SDEC 2.1.1 or newer. Preview lighting is approximate.')
-        cd_help.setWordWrap(True);cd_form.addRow(cd_help);effects.addWidget(self.cd_box)
+        disc_tattoo_ui.install(self, effects, Adjustment)
+        legacy_effects_ui.install(self, effects, Adjustment)
         __import__('layer_finish_ui').install(self,effects,Adjustment)
         self.surface_box=QGroupBox('Optional surface finish')
         surface_form=QFormLayout(self.surface_box)
@@ -1061,13 +1037,6 @@ class Creator(QMainWindow):
             self.ghost_area_controls[kind]=(method,mask_button,mask_name,colour_button,tolerance)
         ghost_help=QLabel('White mask areas receive the finish; black stays as artwork. Grey softens it. Silver and holo are independent. Requires SDEC core 2.1.0 from Thunderstore.')
         ghost_help.setWordWrap(True);ghost_help.setMinimumHeight(100);ghost_form.addRow(ghost_help);effects.addWidget(self.ghost_box)
-        self.liquid_colour=button('Liquid colour…',self.choose_liquid_colour,effects)
-        self.liquid_cloud=Adjustment('Cloudiness',15,0,100,tip='Clear to cloudy. Softens the background through liquid; the front PNG stays sharp.')
-        self.liquid_depth=Adjustment('Liquid depth',42,0,100,tip='Thickness of the sealed liquid chamber. The middle setting matches the approved test.')
-        self.liquid_amount=Adjustment('Liquid amount',50,0,100,tip='0 is empty; 100 is full. The amount is retained as the board tilts.')
-        self.liquid_thickness=Adjustment('Thickness (visual)',25,0,100,tip='Slower, smaller ripples for a syrup-like appearance. This does not simulate physical viscosity or persistent settling.')
-        for control in (self.liquid_cloud,self.liquid_depth,self.liquid_amount,self.liquid_thickness):
-            effects.addWidget(control);control.changed.connect(self.changed)
         self.ink_background=button('Background ink colour...',lambda:self.choose_ink_colour('background_colour'),effects)
         self.ink_revealed=button('Revealed ink colour...',lambda:self.choose_ink_colour('revealed_colour'),effects)
         self.ink_showthrough=Adjustment('Graphic show-through',0,0,100,tip='0% shows only the two ink colours; 100% shows the original graphic. Applies to both ink states.')
@@ -1112,6 +1081,35 @@ class Creator(QMainWindow):
             menu = self.menuBar().addMenu(name)
             for text,action in items:
                 menu.addAction(text,action)
+            if name == 'File':
+                menu.addSeparator()
+                self.legacy_effects_action = menu.addAction('Enable legacy effects')
+                self.legacy_effects_action.setCheckable(True)
+                self.legacy_effects_action.setChecked(self.legacy_effects_enabled)
+                self.legacy_effects_action.toggled.connect(self.toggle_legacy_effects)
+
+    def refresh_effect_choices(self, selected_mode):
+        choices = dict(MODES)
+        if self.legacy_effects_enabled:
+            choices.update(legacy_effects_ui.MODES)
+        elif selected_mode in legacy_effects_ui.MODES:
+            choices[selected_mode] = legacy_effects_ui.MODES[selected_mode]
+        with QSignalBlocker(self.mode):
+            self.mode.clear()
+            for mode, label in choices.items():
+                self.mode.addItem(label, mode)
+            self.mode.setCurrentIndex(self.mode.findData(selected_mode))
+        if hasattr(self, 'effect_picker'):
+            with QSignalBlocker(self.effect_picker):
+                self.effect_picker.clear()
+                self.effect_picker.addItem('Choose an effect…')
+                self.effect_picker.addItems(list(choices.values()))
+
+    def toggle_legacy_effects(self, enabled):
+        self.legacy_effects_enabled = enabled
+        QSettings('hypnomalice','ReSkate Deck Tool').setValue('effects/enable_legacy', enabled)
+        self.refresh_effect_choices(self.current()['mode'])
+        self.update_mode()
 
     def current(self):
         return self.decks[self.selected]
@@ -1120,14 +1118,13 @@ class Creator(QMainWindow):
         if self.loading:
             return
         d = self.current()
-        if list(MODES)[self.mode.currentIndex()]=='shaker' and 'shaker' not in d:
+        if self.mode.currentData()=='shaker' and 'shaker' not in d:
             self.fit.blockSignals(True);self.fit.setCurrentText('Crop to fill');self.fit.blockSignals(False)
-        d.update(name=self.name.text(),author=self.author.text(),mode=list(MODES)[self.mode.currentIndex()],lenticular=self.lenticular.isChecked(),fit=self.fit.currentText(),background_fit=self.backfit.currentText(),
+        d.update(name=self.name.text(),author=self.author.text(),mode=self.mode.currentData(),lenticular=self.lenticular.isChecked(),fit=self.fit.currentText(),background_fit=self.backfit.currentText(),
             depth=dict(strength=self.strength.value()/100,convergence=self.convergence.value()/100,bands=self.bands.value()/100,invert=self.invert.isChecked()),
             animation=dict(quality=(1,2,4)[self.quality.currentIndex()]),wood_tint=d.get('wood_colour',d.get('wood_tint') or '#b98a56') if self.wood_mode.currentIndex() else None,wood_intensity=self.intensity.value()/100)
-        d['cd']=dict(enabled=list(MODES)[self.mode.currentIndex()]=='cd',finish=list(cd_finish.FINISHES)[self.cd_finish.currentIndex()],layout=('full','corner')[self.cd_layout.currentIndex()],colours=('separate','shared')[self.cd_colours.currentIndex()])
-        d['cd']['normal']=dict(style=('automatic','custom','none')[self.normal_style.currentIndex()],path=self.normal_path,linked=self.normal_link.isChecked(),flip_y=self.normal_flip.isChecked(),strength=self.normal_controls['strength'].value()/100,placement={key:self.normal_controls[key].value()/(1 if key=='rotation' else 100) for key in ('zoom','x','y','rotation')})
-        d['cd'].update(optics=list(cd_finish.OPTICS)[self.cd_optics.currentIndex()],clear_layer=self.cd_clear.isChecked(),stronger_backing=self.cd_backing.isChecked(),**{key:control.value()/(1 if key=='scratch_amount' else 100) for key,control in self.cd_controls.items()})
+        disc_tattoo_ui.remember(self, d)
+        legacy_effects_ui.remember(self, d)
         d['lenticular_ridges']=self.lens_ridges.isChecked();d['ridge_strength']=self.lens_ridge_strength.value()/100
         __import__('layer_finish_ui').remember(self,d)
         d['surface_finish']=dict(shimmer=self.surface_shimmer.isChecked(),strength=self.surface_strength.value()/100,smooth_depth=self.smooth_depth.isChecked(),holographic=self.surface_holo.isChecked(),holo_strength=self.surface_holo_strength.value()/100)
@@ -1142,7 +1139,6 @@ class Creator(QMainWindow):
         d['glitch']=dict(preset=('tearing','rgb','dropout')[self.glitch_style.currentIndex()],strength=self.glitch_strength.value()/100,density=self.glitch_density.value(),speed=self.glitch_speed.value(),colour_mode=('rgb','one','two')[self.glitch_colours.currentIndex()],colour1=d.get('glitch',{}).get('colour1','#ff1744'),colour2=d.get('glitch',{}).get('colour2','#00e5ff'))
         d['ink']=dict(background_colour=d.get('ink',{}).get('background_colour','#242c42'),revealed_colour=d.get('ink',{}).get('revealed_colour','#88c0d3'),showthrough=self.ink_showthrough.value()/100,strength=self.ink_strength.value()/100,contrast=self.ink_contrast.value()/100,invert=self.ink_invert.isChecked())
         d['layer_depths']=[control.value()/100 for control in self.layer_depth_controls]
-        d['liquid']=dict(colour=d.get('liquid',{}).get('colour','#9630d8'),cloudiness=self.liquid_cloud.value()/100,depth=.025+.155*self.liquid_depth.value()/100,amount=self.liquid_amount.value()/100,thickness=self.liquid_thickness.value()/100)
 
     def workspace(self):
         self.remember()
@@ -1167,9 +1163,9 @@ class Creator(QMainWindow):
         d = self.current()
         self.name.setText(d['name'])
         if hasattr(self,'link_transforms'):
-            self.link_transforms.setChecked(d.get('link_transforms',d['mode'] in ('depth','ghost','cd')))
+            self.link_transforms.setChecked(d.get('link_transforms',d['mode'] in ('depth','ghost','cd','legacy_cd')))
         self.author.setText(d.get('author',''))
-        self.mode.setCurrentIndex(list(MODES).index(d['mode']))
+        self.refresh_effect_choices(d['mode'])
         self.fit.setCurrentText(d.get('fit','Stretch'))
         self.backfit.setCurrentText(d.get('background_fit','Crop to fill'))
         self.quality.setCurrentIndex({1:0,2:1,4:2}.get(d.get('animation',{}).get('quality',2),1))
@@ -1195,15 +1191,8 @@ class Creator(QMainWindow):
         self.glitch_colours.setCurrentIndex(('rgb','one','two').index(gc['colour_mode']))
         self.glitch_colour1.setText('First colour '+gc['colour1']);self.glitch_colour2.setText('Second colour '+gc['colour2'])
         self.glitch_strength.set_value(gc['strength']*100);self.glitch_density.set_value(gc['density']);self.glitch_speed.set_value(gc['speed'])
-        cd=cd_finish.settings(d.get('cd'))
-        normal=cd.get('normal',{});self.normal_path=normal.get('path','');self.normal_name.setText(Path(self.normal_path).name if self.normal_path else 'No normal map')
-        self.normal_style.setCurrentIndex(('automatic','custom','none').index(normal.get('style','custom' if self.normal_path else 'automatic')))
-        self.normal_link.setChecked(normal.get('linked',True));self.normal_flip.setChecked(normal.get('flip_y',False))
-        self.normal_controls['strength'].set_value(normal.get('strength',1)*100)
-        for key in ('zoom','x','y','rotation'):self.normal_controls[key].set_value(normal.get('placement',{}).get(key,1 if key=='zoom' else 0)*(1 if key=='rotation' else 100))
-        self.cd_finish.setCurrentIndex(list(cd_finish.FINISHES).index(cd['finish']));self.cd_layout.setCurrentIndex(0 if cd['layout']=='full' else 1);self.cd_colours.setCurrentIndex(0 if cd['colours']=='separate' else 1)
-        self.cd_optics.setCurrentIndex(list(cd_finish.OPTICS).index(cd['optics']));self.cd_clear.setChecked(cd['clear_layer']);self.cd_backing.setChecked(cd['stronger_backing'])
-        for key,control in self.cd_controls.items():control.set_value(cd[key]*(1 if key=='scratch_amount' else 100))
+        disc_tattoo_ui.apply(self, d)
+        legacy_effects_ui.apply(self, d)
         self.lens_ridges.setChecked(d.get('lenticular_ridges',True));self.lens_ridge_strength.set_value(d.get('ridge_strength',.55)*100)
         __import__('layer_finish_ui').apply(self,d)
         surface=surface_finish.settings(d.get('surface_finish'));self.surface_shimmer.setChecked(surface['shimmer']);self.surface_strength.set_value(surface['strength']*100);self.smooth_depth.setChecked(surface['smooth_depth'])
@@ -1221,11 +1210,6 @@ class Creator(QMainWindow):
             cfg=d.get('ghost',{}).get(kind,{})
             method.setCurrentIndex({'all':0,'mask':1,'colour':2}.get(cfg.get('selection','all'),0))
             tolerance.set_value(cfg.get('tolerance',.15)*100)
-        liquid=d.get('liquid',{})
-        self.liquid_cloud.set_value(liquid.get('cloudiness',.15)*100)
-        self.liquid_depth.set_value((liquid.get('depth',.09)-.025)/.155*100)
-        self.liquid_amount.set_value(liquid.get('amount',.5)*100)
-        self.liquid_thickness.set_value(liquid.get('thickness',.25)*100)
         self.lenticular.setChecked(d.get('lenticular',True))
         for control,value in zip(self.layer_depth_controls,d.get('layer_depths',(.1,.45,.9))):control.set_value(value*100)
         self.wood_mode.setCurrentIndex(1 if d.get('wood_tint') else 0)
@@ -1239,27 +1223,28 @@ class Creator(QMainWindow):
         self.wood_changed()
 
     def update_mode(self):
-        mode = list(MODES)[self.mode.currentIndex()]
+        mode = self.mode.currentData()
         if hasattr(self,'effect_picker'):
             self.link_transforms.blockSignals(True)
-            self.link_transforms.setChecked(self.current().get('link_transforms',mode in ('depth','ghost','cd')))
+            self.link_transforms.setChecked(self.current().get('link_transforms',mode in ('depth','ghost','cd','legacy_cd')))
             self.link_transforms.blockSignals(False)
             chosen=self.current().get('effect_chosen',any(self.current().get('images',[])))
             self.effect_picker.blockSignals(True)
             self.effect_picker.setCurrentIndex(self.mode.currentIndex()+1 if chosen else 0)
             self.effect_picker.blockSignals(False)
             self.inspector_tabs.setVisible(chosen)
-        names = {'shaker':('Background artwork','Unused'),'jiggle':('Artwork','Depth map (optional)'), 'glass':('Bottom label' if self.current().get('glass',{}).get('finish')=='liquid' else 'Embedded artwork','Unused'), 'crystal':('Embedded artwork','Unused'),'case':('Internal artwork','Unused'),'eink':('Page 1','Page 2'),'glitch':('Artwork','Unused'),'classic':('Image A','Image B'),'depth':('Colour image','Depth map'),'ghost':('Colour image','Depth map'),'cd':('Artwork','Depth map'),'layers':('Foreground (transparency supported)','Background'),'gif':('Animation','Unused'),'metal':('Graphic','Unused'),'ink':('Graphic','Reveal mask (white reveals ink)'),'window':('Front frame (transparent PNG)','Background'),'liquid':('Front image (transparent PNG)','Background'),'neon':('Artwork','Glow mask (white glows, black stays unlit)')}[mode]
+        names = {'shaker':('Background artwork','Unused'),'jiggle':('Artwork','Depth map (optional)'), 'glass':('Bottom label' if self.current().get('glass',{}).get('finish')=='liquid' else 'Embedded artwork','Unused'), 'crystal':('Embedded artwork','Unused'),'case':('Internal artwork','Unused'),'eink':('Page 1','Page 2'),'glitch':('Artwork','Unused'),'classic':('Image A','Image B'),'depth':('Colour image','Depth map'),'ghost':('Colour image','Depth map'),'cd':('Artwork','Depth map'),'legacy_cd':('Artwork','Depth map'),'liquid':('Front image (transparent PNG)','Background'),'layers':('Foreground (transparency supported)','Background'),'gif':('Animation','Unused'),'metal':('Graphic','Unused'),'ink':('Graphic','Reveal mask (white reveals ink)'),'window':('Front frame (transparent PNG)','Background'),'neon':('Artwork','Glow mask (white glows, black stays unlit)')}[mode]
         self.lenticular.setVisible(mode in ('depth','layers'))
         self.lenticular_help.setVisible(mode in ('depth','layers'))
         self.lenticular.setEnabled(not self.busy)
+        disc_depth = mode == 'cd' and disc_tattoo.project_settings(self.current())['depth_mode'] == 'mask'
         for i,label in enumerate(self.image_labels):
             label.setText(names[i])
             self.image_names[i].setText(Path(self.current()['images'][i]).name if self.current()['images'][i] else '')
             for w in (label,self.image_names[i],self.image_buttons[i]):
-                w.setVisible(i==0 or (mode not in ('gif','metal','glitch','glass','case','crystal','shaker') and not (mode=='neon' and self.neon_method.currentIndex()==1)))
+                w.setVisible(i==0 or (mode != 'cd' or disc_depth) and (mode not in ('gif','metal','glitch','glass','case','crystal','shaker') and not (mode=='neon' and self.neon_method.currentIndex()==1)))
         for w in (self.auto_button,self.auto_help):
-            w.setVisible(mode in ('depth','ghost','cd'))
+            w.setVisible(mode in ('depth','ghost','legacy_cd') or disc_depth)
         self.case_box.setVisible(False)
         self.crystal_box.setVisible(False)
         self.transparency_box.setVisible(mode in ('glass','case','crystal','shaker'))
@@ -1291,7 +1276,7 @@ class Creator(QMainWindow):
         for control in self.layer_depth_controls:control.setVisible(three)
         self.convergence.setVisible(not three)
         count=1 if mode in ('metal','glitch','glass','case','crystal','shaker') else 3 if (three or mode=='window' and self.current().get('middle_image')) else 2
-        placement_labels=['Artwork'] if mode in ('glass','case','crystal','shaker') else ['Artwork','Depth map'] if mode in ('depth','ghost','cd') else ['Animation'] if mode=='gif' else ['Graphic'] if mode=='metal' else ['Front frame','Background','Object layer'][:count] if mode=='window' else ['Foreground','Background','Middle layer'] if three else ['First image','Second image']
+        placement_labels=['Artwork'] if mode in ('glass','case','crystal','shaker') or (mode=='cd' and not disc_depth) else ['Artwork','Depth map'] if mode in ('depth','ghost','cd','legacy_cd') else ['Animation'] if mode=='gif' else ['Graphic'] if mode=='metal' else ['Front frame','Background','Object layer'][:count] if mode=='window' else ['Front image','Background'] if mode=='liquid' else ['Foreground','Background','Middle layer'] if three else ['First image','Second image']
         if [self.placement_choice.itemText(i) for i in range(self.placement_choice.count())]!=placement_labels:
             self.placement_choice.blockSignals(True)
             self.placement_choice.clear();self.placement_choice.addItems(placement_labels)
@@ -1302,18 +1287,19 @@ class Creator(QMainWindow):
         self.bands.setEnabled(mode in ('depth','layers') and self.lenticular.isChecked() and not self.busy)
         self.bands.setVisible(mode in ('depth','layers') and self.lenticular.isChecked())
         for w in (self.strength,self.convergence,self.invert):
-            w.setVisible(mode not in ('classic','metal','ink','window','liquid','neon','eink','glitch','glass','case','crystal','jiggle','shaker') and not (three and w==self.convergence))
+            w.setVisible(mode in ('depth','layers','ghost') and not (three and w==self.convergence))
+        if mode=='legacy_cd':
+            self.invert.setVisible(True)
+            self.invert.setEnabled(not self.busy)
         for control in (self.ink_background,self.ink_revealed,self.ink_showthrough,self.ink_strength,self.ink_contrast,self.ink_invert):
             control.setVisible(mode=='ink');control.setEnabled(not self.busy)
         self.surface_strength.setEnabled(self.surface_shimmer.isChecked() and not self.busy)
         self.smooth_depth.setVisible(False)
         self.smooth_depth.setEnabled(not self.busy and (mode=='ghost' or mode=='depth' and not self.lenticular.isChecked()))
         cd_on=mode=='cd'
-        self.cd_box.setVisible(cd_on)
-        if hasattr(self,'cd_surface_box'):self.cd_surface_box.setVisible(cd_on)
-        if cd_on:
-            self.strength.hide();self.convergence.hide()
-        self.surface_box.setVisible(not cd_on and mode not in ('glass','case','crystal','jiggle','shaker'))
+        disc_tattoo_ui.update(self, cd_on)
+        legacy_effects_ui.update(self, mode)
+        self.surface_box.setVisible(mode not in ('cd','legacy_cd','glass','case','crystal','jiggle','shaker'))
         __import__('layer_finish_ui').update(self)
         holo_supported=mode in ('depth','layers')
         self.surface_holo.setVisible(holo_supported);self.surface_holo_strength.setVisible(holo_supported)
@@ -1323,32 +1309,22 @@ class Creator(QMainWindow):
         self.glitch_colour2.setVisible(mode=='glitch' and self.glitch_colours.currentIndex()==2)
         self.lens_ridges.setVisible(mode=='classic');self.lens_ridge_strength.setVisible(mode=='classic')
         self.lens_ridge_strength.setEnabled(self.lens_ridges.isChecked() and not self.busy)
-        for control in (self.cd_finish,self.cd_layout,self.cd_colours,self.cd_optics,self.cd_clear,self.cd_backing,*self.cd_controls.values()):control.setEnabled(cd_on and not self.busy)
-        modern_cd=cd_on and list(cd_finish.FINISHES)[self.cd_finish.currentIndex()]=='cd_mirror'
-        for control in (self.cd_optics,self.cd_backing,self.cd_controls['faint_visibility']):control.setEnabled(modern_cd and not self.busy)
-        self.cd_optics.setToolTip('Reflection variants apply to the CD mirror backing.')
-        self.cd_controls['sheen_strength'].setEnabled(cd_on and self.cd_clear.isChecked() and not self.busy)
         self.ghost_box.setVisible(mode=='ghost' and not cd_on)
-        if cd_on:self.preview_title.setText('CD finish preview · approximate lighting')
-        exact_preview=not cd_on and not surface_finish.smooth_depth(self.current())
+        if cd_on:self.preview_title.setText('Disc Tattoo preview · approximate lighting')
+        exact_preview=mode not in ('cd','legacy_cd') and not surface_finish.smooth_depth(self.current())
         self.export_preview.setEnabled(exact_preview and not self.busy)
         self.export_preview.setVisible(exact_preview)
         if not exact_preview and self.export_preview.isChecked():self.export_preview.setChecked(False)
-        if cd_on:
-            self.strength.setEnabled(False)
-            self.convergence.setEnabled(False)
         for kind,(method,mask_button,mask_name,colour_button,tolerance) in self.ghost_area_controls.items():
             cfg=self.current().get('ghost',{}).get(kind,{})
             mask_button.setVisible(method.currentIndex()==1);mask_name.setVisible(method.currentIndex()==1)
             mask_name.setText(Path(cfg['mask']).name if cfg.get('mask') else 'No mask selected')
             colour_button.setVisible(method.currentIndex()==2);tolerance.setVisible(method.currentIndex()==2)
-        for control in (self.liquid_colour,self.liquid_cloud,self.liquid_depth,self.liquid_amount,self.liquid_thickness):control.setVisible(mode=='liquid')
-        self.finish_hint.setVisible(mode in ('classic','metal','ink','window','liquid','neon'))
+        self.finish_hint.setVisible(mode in ('classic','metal','ink','window','neon'))
         self.finish_hint.setText({'classic':'Choose two to eight pictures, then use Move up / Move down to set their viewing order. Fine lens bands and slight overlap match the original lenticular effect.',
             'neon':'White mask areas glow in the artwork colour; black stays unlit. Greys reduce the glow. The colour picker creates a mask automatically. Preview glow is illustrative; game bloom varies.',
             'metal':'Sparkle changes with viewing angle. Choose one graphic image.',
             'ink':'The mask controls the transition between background and revealed ink. Graphic show-through blends your artwork into both colours. Custom colours require SDEC core 1.4.0 or the updated PSDEC package.',
-            'liquid':'The front PNG stays on the outer face. Transparent areas reveal the liquid and background; opaque areas cast an internal approximate shadow.',
             'window':'Use a transparent front frame to reveal the recessed background. The optional object sits between them.'}.get(mode,''))
         self.convergence.title.setText('Background motion' if mode=='layers' else 'Stationary depth')
         self.swap_button.setEnabled(mode=='classic')
@@ -1358,18 +1334,6 @@ class Creator(QMainWindow):
         self.placement_choice.setEnabled(mode not in ('gif','neon'))
         if mode in ('depth','ghost','cd','gif','neon'):
             self.placement_choice.setCurrentIndex(0)
-
-    def choose_normal_map(self,checked=False,clear=False):
-        path='' if clear else QFileDialog.getOpenFileName(self,'Choose tangent-space normal map',filter='Normal maps (*.png *.webp *.tif *.tiff *.bmp)')[0]
-        if clear or path:
-            self.normal_style.setCurrentIndex(0 if clear else 1)
-            self.normal_path=path;self.normal_name.setText(Path(path).name if path else 'No normal map');self.changed()
-
-    def normal_mode_changed(self,*args):
-        custom=self.normal_style.currentIndex()==1
-        self.normal_link.setEnabled(custom);self.normal_flip.setEnabled(custom)
-        for key,control in self.normal_controls.items():
-            control.setEnabled(self.normal_style.currentIndex()!=2 if key=='strength' else custom)
 
     def choose_ghost_mask(self,kind):
         path,_=QFileDialog.getOpenFileName(self,'Choose '+kind+' finish mask',filter='Mask images (*.png *.webp *.tif *.tiff *.bmp)')
@@ -1450,12 +1414,6 @@ class Creator(QMainWindow):
         if len(paths)<=2:QMessageBox.information(self,'Two pictures needed','A lenticular deck needs at least two pictures.');return
         if index>=0:paths.pop(index);self.set_pictures(paths)
 
-    def choose_liquid_colour(self):
-        colour=QColorDialog.getColor(QColor(self.current().get('liquid',{}).get('colour','#9630d8')),self,'Liquid colour')
-        if colour.isValid():
-            self.current().setdefault('liquid',{})['colour']=colour.name()
-            self.changed()
-
     def changed(self,*args):
         if self.loading or self.busy:
             return
@@ -1467,6 +1425,9 @@ class Creator(QMainWindow):
         if self.loading:
             return
         self.remember()
+        mode = self.current()['mode']
+        if not self.legacy_effects_enabled and mode in MODES and self.mode.count() > len(MODES):
+            self.refresh_effect_choices(mode)
         self.update_mode()
         self.schedule(clear=True)
 
@@ -1560,7 +1521,7 @@ class Creator(QMainWindow):
             return
         self.remember()
         d = copy.deepcopy(self.current())
-        if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not all(d['images'])):
+        if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not (d['mode']=='cd' and disc_tattoo.project_settings(d)['depth_mode']=='flat') and not all(d['images'])):
             self.status.setText('Choose the images for this effect.')
             self.make_thumbnail()
             return
@@ -1602,15 +1563,15 @@ class Creator(QMainWindow):
                         sources = []
                         paths=(d['images'][:1] if d['mode'] in ('metal','glitch','glass','case','crystal') or (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') else d['images'])+([d['middle_image']] if d['mode'] in ('layers','window') and d.get('middle_image') else [])
                         for path in paths:
-                            if path is None and d['mode']=='jiggle':
+                            if path is None and d['mode'] in ('jiggle', 'cd'):
                                 sources.append(Image.new('RGBA',(512,2048),(0,0,0,255)));continue
                             with Image.open(path) as source:
                                 source = ImageOps.exif_transpose(source).convert('RGBA')
                                 source.thumbnail((1024,4096),Image.Resampling.LANCZOS)
                                 sources.append(source)
                     if d['mode']=='jiggle':d['placement'][1]=dict(d['placement'][0])
-                    images = [image_placement.frame(source,d['background_fit'] if d['mode']=='layers' and i==1 else d['fit'],d['background'],d.get('middle_placement',{}) if i==2 else d['placement'][i],alpha=(d['mode'] in ('layers','window','liquid','glass','case','crystal') and i in (0,2)) or (d['mode']=='neon' and i==1),depth=d['mode'] in ('depth','ghost','cd','ink','jiggle') and i==1) for i,source in enumerate(sources)]
-                    if d['mode'] in ('depth','ghost','cd') and settings.get('invert'):
+                    images = [image_placement.frame(source,d['background_fit'] if d['mode']=='layers' and i==1 else d['fit'],d['background'],d.get('middle_placement',{}) if i==2 else d['placement'][i],alpha=(d['mode'] in ('layers','window','liquid','glass','case','crystal') and i in (0,2)) or (d['mode']=='neon' and i==1),depth=d['mode'] in ('depth','ghost','cd','legacy_cd','ink','jiggle') and i==1) for i,source in enumerate(sources)]
+                    if d['mode'] in ('depth','ghost','legacy_cd') and settings.get('invert'):
                         images[1] = ImageOps.invert(images[1].convert('RGB'))
                     strength,convergence,bands = (settings.get(k,v) for k,v in [('strength',.04),('convergence',.5),('bands',1)])
                     def progress(message):
@@ -1638,29 +1599,34 @@ class Creator(QMainWindow):
                         import advanced_atlas
                         extra=[image_placement.frame(path,d['fit'],d['background'],{}) for path in d['extra_images']]
                         atlas=advanced_atlas.multi_pack([*images,*extra]);preview_mode='multi';thumbs=[images[0],extra[-1]]
-                    elif d['mode']=='liquid':
-                        import liquid_atlas
-                        atlas=liquid_atlas.pack(images[0],images[1],d.get('liquid'))
-                        preview=AtlasPreview(atlas,'liquid')
-                        thumbs=[preview.render(a,(128,512)) for a in (-.4,.4)]
                     elif d['mode'] in ('metal','ink','window'):
                         import finish_atlas
                         atlas=finish_atlas.pack(d['mode'],images[0],images[1] if len(images)>1 else None,images[2] if len(images)>2 else None,ink=d.get('ink'))
                         preview_mode=d['mode']
                         preview=AtlasPreview(atlas,preview_mode)
                         thumbs=[preview.render(a,(128,512)) for a in (-.4,.4)]
-                    elif d['mode'] in ('ghost','cd') or (d['mode']=='depth' and not d.get('lenticular',True)):
+                    elif d['mode'] in ('cd','legacy_cd','liquid'):
+                        if d['mode']=='liquid':
+                            import liquid_atlas
+                            atlas = liquid_atlas.pack(*images,d.get('liquid'))
+                        else:
+                            preview_mode = 'cd'
+                            if d['mode']=='legacy_cd':
+                                cfg = cd_finish.settings(d.get('legacy_cd'))
+                                if cfg['normal']['linked']:
+                                    cfg['normal']['placement'] = d['placement'][0]
+                                atlas = cd_finish.pack(*images,cfg)
+                            else:
+                                cfg = disc_tattoo.project_settings(d)
+                                atlas = disc_tattoo.pack(*images,cfg,disc_tattoo.frame_mask(d,cfg))
+                        preview = AtlasPreview(atlas, preview_mode)
+                        thumbs = [preview.render(angle, (128, 512)) for angle in (-.4, .4)]
+                    elif d['mode']=='ghost' or (d['mode']=='depth' and not d.get('lenticular',True)):
                         import smooth_effect
                         atlas=smooth_effect.pack(*images,strength,convergence,d['mode']=='ghost',d.get('ghost'),d['fit'],d['placement'][0])
-                        cd_on=cd_finish.enabled(d)
-                        if cd_on:
-                            cd_cfg=copy.deepcopy(d.get('cd',{}))
-                            if cd_cfg.get('normal',{}).get('linked',True) and cd_cfg.get('normal'):
-                                cd_cfg['normal']['placement']=d['placement'][0]
-                            atlas=cd_finish.pack(images[0],images[1],cd_cfg)
                         thumbs=images
-                        preview_mode='cd' if cd_on else 'ghost' if d['mode']=='ghost' else 'smooth'
-                        if d['mode'] in ('ghost','cd'):
+                        preview_mode='ghost' if d['mode']=='ghost' else 'smooth'
+                        if d['mode']=='ghost':
                             ghost_preview=AtlasPreview(atlas,preview_mode);thumbs=[ghost_preview.render(a,(128,512)) for a in (-.4,.4)]
                     elif d['mode']=='depth':
                         views = preview_depth.views(*images,strength,convergence,progress)
@@ -1975,8 +1941,9 @@ class Creator(QMainWindow):
         __import__('jiggle_preview_ui').present(self,image)
         angle, bands = key[1:3]
         self.last_key = key
+        use_export_texture = key[-2]
         cd_on=self.current().get('mode')=='cd'
-        self.preview_title.setText('Transparent material · approximate lighting' if mode in ('glass','case','crystal','shaker') else 'CD finish preview · approximate lighting' if cd_on else 'Deck preview · positioning' if self.live_placement and not self.clip else 'Deck preview · export texture' if key[-1] else 'Deck preview')
+        self.preview_title.setText('Transparent material · approximate lighting' if mode in ('glass','case','crystal','shaker') else 'Disc Tattoo preview · approximate lighting' if cd_on else f'{legacy_effects_ui.MODES[mode]} preview · approximate lighting' if mode in legacy_effects_ui.MODES else 'Deck preview · positioning' if self.live_placement and not self.clip else 'Deck preview · export texture' if use_export_texture else 'Deck preview')
         if not prepared:
             image = board_preview.map_artwork(image)
         pixmap = QPixmap.fromImage(qt_image(image))
@@ -1987,7 +1954,7 @@ class Creator(QMainWindow):
             self.large_board.update()
         show = mode in ('depth','layers') and self.current().get('lenticular',True) and self.detail_toggle.isChecked() and self.detail_renderer is not None
         self.update_inspectors()
-        inspected = self.export_renderer if key[-1] else self.detail_renderer
+        inspected = self.export_renderer if use_export_texture else self.detail_renderer
         detail_key = (id(inspected),angle,bands,getattr(self,'lens_region',None))
         if show and detail_key!=self.last_detail_key:
             self.last_detail_key = detail_key
@@ -2108,7 +2075,7 @@ class Creator(QMainWindow):
     def make_thumbnail(self):
         d = self.current()
         custom = d.get('thumbnail')
-        label={'cd':'CD HOLOGRAM','ghost':'GHOST RARE','depth':'DEPTH','layers':'PARALLAX','neon':'NEON','liquid':'LIQUID','gif':'ANIMATED','metal':'METALLIC','ink':'INK FLOW','window':'WINDOW'}.get(d['mode'],'LENTICULAR')
+        label={'cd':'DISC TATTOO','legacy_cd':'CD HOLOGRAM','liquid':'LIQUID','ghost':'GHOST RARE','depth':'DEPTH','layers':'PARALLAX','neon':'NEON','gif':'ANIMATED','metal':'METALLIC','ink':'INK FLOW','window':'WINDOW'}.get(d['mode'],'LENTICULAR')
         self.thumb_name.setText(Path(custom).name if custom else 'Automatic · transparent background + '+label)
         try:
             sources = self.thumbnail_sources if self.renderer or self.clip else [None,None]
@@ -2201,7 +2168,7 @@ class Creator(QMainWindow):
         d = self.current()
         if self.placement_index==2:d['middle_placement']=setting
         else:d['placement'][self.placement_index] = setting
-        if d.get('link_transforms',d['mode'] in ('depth','ghost','cd')) and self.placement_index in (0,1):
+        if d.get('link_transforms',d['mode'] in ('depth','ghost','cd','legacy_cd')) and self.placement_index in (0,1):
             other=1-self.placement_index
             previous=getattr(self,'previous_placement',None)
             if previous is not None:

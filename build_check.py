@@ -159,6 +159,14 @@ def check(folder):
         report['new_modes_output']=str(new_output)
         report['new_modes_resources']=len(new_archive.blobs)
         from effects_runtime import write_runtime_export, RUNTIME_NAME, COMPOSITOR, shared_keys
+
+        def verify_content_only(archive):
+            # Authored item IDs and material rows are kept in native merge tables.
+            keys = {archive.key(i) for i in range(len(archive.blobs))}
+            for _, name in keys & shared_keys():
+                assert name.endswith(('_shaderstate_db', '_shaderstate_streamabletexturesetlookuptable',
+                                      '_itemcollection')), name
+
         runtime_folder = folder / 'shared-runtime'
         runtime_folder.mkdir(exist_ok=True)
         content_path = runtime_folder / 'Content.fbmod'
@@ -190,7 +198,7 @@ def check(folder):
                         if finish_archive.key(i)[0]==2 and finish_archive.key(i)[1].endswith('_color')]
         assert len(finish_headers)==3 and all(struct.unpack_from('<H',h,20)[0]==1 and h[30]==1 for h in finish_headers)
         assert not finish_output.with_suffix('.runtime.json').exists()
-        assert not set(finish_archive.key(i) for i in range(len(finish_archive.blobs))) & shared_keys()
+        verify_content_only(finish_archive)
         report['finish_modes']=['metal','ink','window']
         report['finish_output']=str(finish_output)
         liquid=dict(name='Packaged Liquid Bottle',mode='liquid',images=[str(foreground.resolve()),images[1]],liquid=dict(colour='#9630d8',cloudiness=.4,depth=.09,amount=.73,thickness=.66))
@@ -203,7 +211,7 @@ def check(folder):
                   dict(name='Packaged Neon Colour',mode='neon',images=[images[0],None],neon=dict(selection='colour',colour='#276fbc',tolerance=.15,brightness=1))]
         advanced_output=engine.export_pack(advanced,folder/'Advanced Pack.fbmod',shared_runtime=True)
         advanced_archive=Archive(advanced_output.read_bytes())
-        assert not set(advanced_archive.key(i) for i in range(len(advanced_archive.blobs))) & shared_keys()
+        verify_content_only(advanced_archive)
         assert not advanced_output.with_suffix('.runtime.json').exists()
         report['advanced_modes']=['multi-image-lenticular','neon-mask','neon-colour']
         report['advanced_output']=str(advanced_output)
@@ -219,16 +227,15 @@ def check(folder):
         exported=depth_views.views(art,proof,.1,.5)
         assert all(a.tobytes()==b.tobytes() for a,b in zip(shared,exported))
         report['depth_preview_export_parity']=True
-        import cd_finish
-        cd=dict(name='Packaged CD controls',mode='cd',images=[images[0],str(depth.resolve())],
-                cd=dict(finish='cd_mirror',layout='corner',optics='combined',rim_strength=2,scratch_amount=3),
+        cd=dict(name='Packaged Disc Tattoo',mode='cd',images=[images[0],str(depth.resolve())],
+                cd=dict(layout='corner',colour='blue',depth_mode='mask',depth_mm=44,foreground='black'),
                 placement=[dict(zoom=1.2,x=.1,y=0,rotation=17)]*2)
-        cd_output=engine.export_pack([cd],folder/'CD Hologram Pack.fbmod',shared_runtime=True)
+        cd_output=engine.export_pack([cd],folder/'Disc Tattoo Pack.fbmod',shared_runtime=True)
         cd_archive=Archive(cd_output.read_bytes())
         cd_headers=[unpack(cd_archive.blobs[i]) for i in range(len(cd_archive.blobs)) if cd_archive.key(i)[0]==2 and cd_archive.key(i)[1].endswith('_color')]
         assert len(cd_headers)==1 and struct.unpack_from('<I',cd_headers[0],12)[0]==20 and cd_headers[0][30]==13
-        assert not set(cd_archive.key(i) for i in range(len(cd_archive.blobs))) & shared_keys()
-        report['cd_controls_and_rotated_export']=True
+        verify_content_only(cd_archive)
+        report['disc_tattoo_rotated_export']=True
         digital=[dict(name='Packaged '+mode,mode=mode,images=images) for mode in ('glitch','eink','case','crystal')]
         exported=engine.export_pack(digital,folder/'Digital checks.fbmod',shared_runtime=True)
         checked=Archive(exported.read_bytes())

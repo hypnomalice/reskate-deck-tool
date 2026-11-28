@@ -22,10 +22,11 @@ def check(folder, projects):
         smooth=copy.deepcopy(window.decks[1])
         smooth.update(mode=mode,lenticular=False,name=f'{mode} smooth interface check')
         window.decks.append(smooth)
-    for mode in ('metal','ink','window','liquid'):
+    for mode in ('metal','ink','window','glass','cd'):
         deck=copy.deepcopy(window.decks[0])
         deck.update(mode=mode,name=f'{mode} interface check')
-        if mode=='metal':deck['images']=[deck['images'][0],None]
+        if mode in ('metal','glass','cd'):deck['images']=[deck['images'][0],None]
+        if mode=='glass':deck['glass']=dict(finish='liquid')
         if mode=='window':deck['middle_image']=projects[0]['images'][0]
         window.decks.append(deck)
     for mode in ('neon','classic'):
@@ -60,14 +61,21 @@ def check(folder, projects):
                 assert cfg==dict(strength=.65,contrast=1.75,invert=True,showthrough=.35,background_colour='#242c42',revealed_colour='#88c0d3')
                 window.apply_deck()
                 assert window.ink_strength.value()==65 and window.ink_invert.isChecked()
-            if window.current()['mode']=='liquid':
-                assert window.renderer.mode=='liquid'
-                assert all(c.isVisible() for c in (window.liquid_colour,window.liquid_cloud,window.liquid_depth,window.liquid_amount,window.liquid_thickness))
-                window.liquid_amount.spin.setValue(73)
-                window.liquid_cloud.spin.setValue(42)
-                window.liquid_thickness.spin.setValue(66)
-                cfg=window.workspace()['decks'][index]['liquid']
-                assert cfg['amount']==.73 and cfg['cloudiness']==.42 and cfg['thickness']==.66
+            if window.current()['mode']=='glass':
+                assert window.mode.findText('Liquid Bottle') == -1
+                assert window.renderer.mode == 'glass'
+                assert window.transparency_style.currentData() == 'liquid'
+                assert all(control.isVisible() for control in
+                           (window.glass_liquid_colour, window.liquid_rim, *window.fluid_controls.values()))
+                window.fluid_controls['opacity'].spin.setValue(73)
+                window.fluid_controls['viscosity'].spin.setValue(66)
+                window.liquid_rim.spin.setValue(14)
+                cfg = window.workspace()['decks'][index]['glass']
+                assert cfg['opacity'] == .73 and cfg['viscosity'] == .66 and cfg['rim_mm'] == 14
+            if window.current()['mode']=='cd':
+                assert window.mode.currentText() == 'Disc Tattoo'
+                assert window.renderer.mode == 'cd'
+                assert not window.disc_controls['depth_mm'].isEnabled()
             modes.append(window.current()['mode'])
             window.grab().save(str(Path(folder)/f'Cutroom-{window.current()["mode"]}.png'))
         window.selected = 1
@@ -76,7 +84,7 @@ def check(folder, projects):
         window.strength.spin.setValue(12)
         assert window.strength.slider.value()==12
         assert window.workspace()['decks'][1]['depth']['strength']==.12
-        assert window.tabs.count()==len(projects)+9
+        assert window.tabs.count()==len(projects)+10
         start = time.monotonic()
         while window.renderer is None or window.last_key is None or window.last_key[0]!=window.revision:
             app.processEvents()
@@ -124,10 +132,11 @@ def check(folder, projects):
         assert window.angle.value()>50
         window.export_preview.setChecked(True)
         start = time.monotonic()
-        while window.texture_worker or window.last_key is None or not window.last_key[-1]:
+        while window.texture_worker or window.last_key is None or not window.last_key[-2]:
             app.processEvents(); time.sleep(.005)
             if time.monotonic()-start>60: raise AssertionError(window.status.text())
         assert window.active_preview_renderer() is window.export_renderer
+        assert 'export texture' in window.preview_title.text()
         window.grab().save(str(Path(folder)/'preview-export-texture.png'))
         from unittest.mock import patch
         from qt_ui import QFileDialog, QMessageBox, QInputDialog
