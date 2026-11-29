@@ -1,10 +1,14 @@
-# ReSkate Deck Tool 1.12.0
+# ReSkate Deck Tool 2.0.0
 
 Create and export effect decks for ReSkate. Install **SDEC 3.6.1 or newer** separately and keep one copy enabled first in your mod list. Deck exports contain artwork and settings; SDEC supplies the shared effects and motion controllers.
 
 ## Windows download
 
 Extract the Windows ZIP and run **ReSkate Deck Tool.exe**. Python is not required. The download includes the native libraries used by the animated preview.
+
+The editor opens in 3D. **Info** has the effect picker, deck name, author and thumbnail. The searchable deck list can collapse to give the viewport more room. Artwork placement uses a temporary 2D view.
+
+With a [local stock cache](docs/build-windows.md#optional-local-stock-preview-cache), the 3D viewport uses your installation’s stock deck, trucks and wheels. Display Glass and the frosted artwork case preview the shell and recessed artwork on separate surfaces. The download uses the built-in 3D preview until a local cache is available. Lighting is approximate.
 
 Choose **Mod ZIP**, **Install to game**, or **FBMOD** in Export as. On the first ZIP or direct installation, select your game folder and a shader-capable Studio **reskate_cli.exe** supporting `--board-loader-from-core`. Studio and its compiler are separate prerequisites; they are not bundled or downloaded by this tool. Older compilers are skipped during automatic selection. Change these paths later in **File > Export setup**.
 
@@ -16,7 +20,7 @@ Download [SDEC from Thunderstore](https://thunderstore.io/c/reskate/p/IdolRiot/S
 
 Choose a full or corner disc with angle-dependent foil and groove highlights. Use a grayscale foil mask to control coverage. Choose flat art or upload a depth map and set the depth range and which end of the mask is near. Disc Tattoo requires SDEC 3.6.1.
 
-Choose **Focused Reflections** under **Effect → Disc response** for sharper reflected highlights and clearer artwork in bright rainbow bands. **Artwork visibility** can keep the print faintly visible or reveal it only in reflections.
+New Disc Tattoo decks default to **Focused Reflections** and **Reflections only**. In **Effects**, you can change the reflection response, show the artwork faintly, or **Invert artwork colours**. Under **Artwork**, upload a depth map or choose **Auto-generate depth map…** to select the Light or Full model.
 
 Use **Glass → Liquid in glass** for liquid decks. **File → Enable legacy effects** reveals **CD Hologram [Legacy]** and **Liquid Bottle [Legacy]**. Older projects open with their saved effect.
 
@@ -48,4 +52,4 @@ Save a project to retain image paths, placement and effect settings. Re-export t
 
 The release was checked on Windows x64 with the current ReSkate Dev installation. Cross-platform behavior and general multiplayer visibility have not been established. FitCheck capture of transparent decks is a known limitation. The preview is a guide; inspect your deck in-game before sharing it.
 
-See [usage instructions](docs/USAGE.md), [1.12.0 release notes](docs/release-1.12.0.md), and [Windows source build instructions](docs/build-windows.md). Licences and third-party notices accompany the download. Older release notes are retained in docs for historical reference.
+See [usage instructions](docs/USAGE.md), [2.0.0 release notes](docs/release-2.0.0.md), and [Windows source build instructions](docs/build-windows.md). Licences and third-party notices accompany the download.

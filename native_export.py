@@ -85,9 +85,16 @@ def export_zip(projects, destination, progress=lambda message: None, *, title, a
     if target.suffix.lower() != '.zip':
         raise ValueError('Choose a .zip file for a ready-to-install mod.')
     target.parent.mkdir(parents=True, exist_ok=True)
-    # A private temporary tree prevents failed builds from replacing an existing
-    # export or leaving half a mod in the game's Mods folder.
-    with tempfile.TemporaryDirectory(prefix='.deck-native-',dir=target.parent) as temporary:
+    # Studio requires its staging tree outside the game, including for ZIPs
+    # created as an intermediate step during a direct install.
+    compile_parent = target.parent
+    if compile_parent.is_relative_to(game):
+        compile_parent = Path(tempfile.gettempdir()).resolve()
+        if compile_parent.is_relative_to(game):
+            compile_parent = game.parent
+        if compile_parent.is_relative_to(game):
+            raise ValueError('Set the system temporary folder to a location outside the Skate installation.')
+    with tempfile.TemporaryDirectory(prefix='.deck-native-',dir=compile_parent) as temporary:
         root = Path(temporary)
         content = root/'content.fbmod'
         creator_engine.export_pack(projects, content, progress, title=title, author=author, shared_runtime=True)

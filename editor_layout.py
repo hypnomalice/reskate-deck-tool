@@ -131,7 +131,6 @@ def install(w):
     # Secondary image setup stays available without pushing transform controls off-screen.
     advanced_toggle=QToolButton();advanced_toggle.setText('Additional image options');advanced_toggle.setCheckable(True)
     advanced=QWidget();advanced_layout=QVBoxLayout(advanced)
-    advanced_layout.addWidget(w.auto_button);advanced_layout.addWidget(w.auto_help)
     advanced_layout.addWidget(QLabel('Artwork sizing'));advanced_layout.addWidget(w.fit)
     advanced_layout.addWidget(w.backfit_label);advanced_layout.addWidget(w.backfit)
     advanced.hide();advanced_toggle.toggled.connect(advanced.setVisible)

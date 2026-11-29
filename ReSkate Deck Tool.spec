@@ -10,6 +10,8 @@ if not (root/'assets/jiggle-runtime/jiggle_preview.dll').is_file():
     raise SystemExit('Build native/build_jiggle_preview.cmd before packaging the Windows app.')
 if not (root/'assets/shaker-runtime/shaker_preview.dll').is_file():
     raise SystemExit('Build native/build_shaker_preview.cmd before packaging the Windows app.')
+if not (root/'assets/stock-preview/stock_preview.dll').is_file():
+    raise SystemExit('Build the stock_preview CMake target before packaging the Windows app.')
 data = [(str(root / 'assets'), 'assets')]
 data.append((str(root / 'licenses'), 'licenses'))
 data.append((str(root / 'THIRD_PARTY_NOTICES.md'), '.'))

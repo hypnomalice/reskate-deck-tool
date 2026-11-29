@@ -18,6 +18,10 @@ target_compile_definitions(deck_tool_luau PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_library(shaker_preview SHARED shaker_preview.cpp)
 target_link_libraries(shaker_preview PRIVATE deck_tool_luau)
 add_library(jiggle_preview SHARED jiggle_preview.cpp)
+add_library(stock_preview SHARED stock_preview.cpp)
+set_target_properties(stock_preview PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../assets/stock-preview"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/../assets/stock-preview")
 foreach(target shaker_preview jiggle_preview)
     if(target STREQUAL "shaker_preview")
         set(component shaker)

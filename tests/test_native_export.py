@@ -11,7 +11,7 @@ import native_export
 class NativeExportTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
-        self.root=Path(self.temp.name);self.game=self.root/'game';self.game.mkdir()
+        self.root=Path(self.temp.name).resolve();self.game=self.root/'game';self.game.mkdir()
         (self.game/'Skate.exe').write_bytes(b'game');(self.game/'Data').mkdir()
         (self.game/'Data/layout.toc').write_bytes(b'original layout')
         self.cli=self.root/'Studio/reskate_cli.exe';self.cli.parent.mkdir();self.cli.write_bytes(b'cli')
@@ -20,8 +20,9 @@ class NativeExportTests(unittest.TestCase):
     def compile(self,args,**options):
         self.assertEqual(args[:3],[str(self.cli),'compile-mod',str(self.game)])
         self.assertNotIn('shell',options)
-        stage=Path(args[3]);self.assertFalse(stage.is_relative_to(self.game))
-        self.assertEqual(Path(args[4]).read_bytes(),b'content only')
+        stage=Path(args[3]).resolve();self.assertFalse(stage.is_relative_to(self.game.resolve()))
+        content=Path(args[4]).resolve();self.assertFalse(content.is_relative_to(self.game.resolve()))
+        self.assertEqual(content.read_bytes(),b'content only')
         folder=stage/'Patch';folder.mkdir(parents=True)
         (folder/'layout.toc').write_bytes(b'compiled layout')
         (folder/'Win32').mkdir();(folder/'Win32/items.toc').write_bytes(b'bundles')
@@ -59,12 +60,20 @@ class NativeExportTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(),b'previous export')
 
     def test_folder_export_writes_native_layout_and_verified_receipt(self):
-        self.target=self.root/'Mods/My Deck'
+        self.target=self.game/'Mods/My Deck'
         self.export(self.compile,folder=True)
         self.assertEqual((self.target/'layout.toc').read_bytes(),b'compiled layout')
         native_export.check_folder(self.target)
         self.assertFalse(any(p.suffix=='.fbmod' for p in self.target.rglob('*')))
-        self.assertFalse((self.game/'Mods').exists())
+        self.assertEqual(list((self.game/'Mods').iterdir()),[self.target])
+
+    def test_zip_inside_game_uses_external_staging_even_with_in_game_temp(self):
+        self.target=self.game/'Mods/Deck.zip'
+        with patch('native_export.tempfile.gettempdir',return_value=str(self.game)):
+            self.export(self.compile)
+        with zipfile.ZipFile(self.target) as zipped:
+            self.assertEqual(zipped.read('My Deck/layout.toc'),b'compiled layout')
+        self.assertEqual(list((self.game/'Mods').iterdir()),[self.target])
 
     def test_reexport_backs_up_previous_owned_folder(self):
         self.target=self.root/'Mods/My Deck'

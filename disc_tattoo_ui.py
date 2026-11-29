@@ -23,6 +23,10 @@ def install(editor, parent, adjustment):
         widget.currentIndexChanged.connect(editor.changed)
         form.addRow(label, widget)
         editor.disc_controls[key] = widget
+    editor.disc_invert_artwork = QCheckBox('Invert artwork colours')
+    editor.disc_invert_artwork.setToolTip('Invert the artwork used by the disc reflections.')
+    editor.disc_invert_artwork.toggled.connect(editor.changed)
+    form.addRow(editor.disc_invert_artwork)
     for key, label, suffix in (
         ('depth_mm', 'Depth range', ' mm'), ('softness', 'Artwork softness', ' px'),
         ('foil_strength', 'Holographic strength', ' %'),
@@ -37,19 +41,21 @@ def install(editor, parent, adjustment):
         'Focused Reflections sharpens the main reflection and makes artwork clearer inside bright rainbow bands.')
     editor.disc_controls['artwork_visibility'].setToolTip(
         'Keep the artwork faintly visible, or reveal it only in a reflection or rainbow band.')
+    editor.disc_controls['depth_mode'].setToolTip(
+        'Upload or auto-generate the depth map in the Artwork tab.')
     editor.disc_grooves = QCheckBox('Extra groove highlights')
     editor.disc_grooves.setChecked(True)
     editor.disc_grooves.toggled.connect(editor.changed)
     form.addRow(editor.disc_grooves)
     upload = QPushButton('Choose foil mask…')
-    remove = QPushButton('Remove mask')
+    remove = QPushButton('Remove foil mask')
     upload.clicked.connect(lambda: choose_mask(editor))
     remove.clicked.connect(lambda: choose_mask(editor, clear=True))
     form.addRow(upload, remove)
     editor.disc_mask_name = QLabel()
     editor.disc_mask_name.setWordWrap(True)
     form.addRow(editor.disc_mask_name)
-    help_text = QLabel('White reveals the foil. Black leaves the disc without rainbow in that area. Depth maps are selected under Artwork. Requires SDEC with Disc Tattoo support.')
+    help_text = QLabel('White reveals the foil. Black leaves the disc without rainbow in that area. Requires SDEC with Disc Tattoo support.')
     help_text.setWordWrap(True)
     form.addRow(help_text)
     parent.addWidget(panel)
@@ -71,6 +77,7 @@ def apply(editor, project):
     for key in disc_tattoo.RANGES:
         editor.disc_controls[key].set_value(cfg[key])
     editor.disc_grooves.setChecked(cfg['groove_detail'])
+    editor.disc_invert_artwork.setChecked(cfg['invert_artwork'])
     editor.disc_mask_path = cfg['foil_mask']
 
 
@@ -78,6 +85,7 @@ def remember(editor, project):
     cfg = {key: editor.disc_controls[key].currentData() for key in disc_tattoo.CHOICES}
     cfg.update({key: editor.disc_controls[key].value() for key in disc_tattoo.RANGES})
     cfg['groove_detail'] = editor.disc_grooves.isChecked()
+    cfg['invert_artwork'] = editor.disc_invert_artwork.isChecked()
     cfg['foil_mask'] = editor.disc_mask_path
     project['cd'] = cfg
 

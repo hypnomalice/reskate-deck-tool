@@ -3,7 +3,7 @@ import math
 import operator
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import cd_finish
 import image_placement
@@ -23,11 +23,12 @@ CHOICES = {
     'hub': {'clear': 'Clear', 'smoked': 'Smoked', 'mirror': 'Mirror'},
 }
 RANGES = {'depth_mm': (24, 50), 'softness': (0, 8), 'foil_strength': (100, 100)}
+DEFAULTS = {'optical_response': 'focused_reflections', 'artwork_visibility': 'reflection'}
 
 
 def settings(value=None, *, has_depth=False):
     value = value or {}
-    result = {key: value.get(key, next(iter(choices))) for key, choices in CHOICES.items()}
+    result = {key: value.get(key, DEFAULTS.get(key, next(iter(choices)))) for key, choices in CHOICES.items()}
     if 'depth_mode' not in value and 'depth_strength' in value and has_depth:
         result['depth_mode'] = 'mask' if value['depth_strength'] else 'flat'
     for key, choices in CHOICES.items():
@@ -40,11 +41,16 @@ def settings(value=None, *, has_depth=False):
         result[key] = number
     result['foil_mask'] = value.get('foil_mask') or ''
     result['groove_detail'] = bool(value.get('groove_detail', True))
+    result['invert_artwork'] = bool(value.get('invert_artwork', False))
     return result
 
 
 def project_settings(project):
     return settings(project.get('cd'), has_depth=bool(project['images'][1]))
+
+
+def waiting_for_depth(project):
+    return project['mode'] == 'cd' and not project['images'][1] and project_settings(project)['depth_mode'] == 'mask'
 
 
 def frame_mask(project, cfg):
@@ -61,6 +67,8 @@ def pack(artwork, depth, cfg, foil_mask):
     # uses its own secondary headers and independent fill, foil and depth lanes.
     depth_mm = cfg['depth_mm'] if cfg['depth_mode'] == 'mask' else 0
     art = artwork.convert('RGB').resize((512, 1984), Image.Resampling.LANCZOS)
+    if cfg['invert_artwork']:
+        art = ImageOps.invert(art)
     art = art.filter(ImageFilter.GaussianBlur(cfg['softness'])) if cfg['softness'] else art
     height = depth if depth_mm else Image.new('L', art.size, 128)
     atlas = cd_finish.pack(art, height, {'layout': cfg['layout'], 'enabled': True})
@@ -119,7 +127,7 @@ class NumpyOps:
         return np.clip(value, 0, 1)
 
 
-def preview(atlas, angle, u, v):
+def preview(atlas, angle, u, v, view_pose=None):
     tag = atlas.sample(.125, 12 / 4096)
     if not np.allclose(tag, (.13, .67, .91), atol=.012):
         return cd_finish.render(atlas, angle, u, v)
@@ -133,10 +141,17 @@ def preview(atlas, angle, u, v):
     bright_band_art = True if np.allclose(atlas.sample(.625, style_row), BRIGHT_BAND_ART_TAG, atol=.014) else None
     focused_source = True if np.allclose(atlas.sample(.875, style_row), FOCUSED_SOURCE_TAG, atol=.014) else None
     op = NumpyOps()
-    view = normalized(op, (angle * .9, 0, 1))
+    if view_pose is None:
+        ray = (angle * .9, 0, 1)
+    else:
+        yaw, pitch = map(math.radians, view_pose)
+        # Approximate the steeper sweep at turned angles, bounded at grazing views.
+        sweep = -math.sin(yaw) * .9 / (math.sin(math.radians(70)) * max(.82, math.cos(yaw)))
+        ray = (sweep, -.28 * math.sin(pitch), 1)
+    view = normalized(op, ray)
     height = atlas.sample_alpha(u, (64.5 + v * 1983) / 4096)
     edge = np.clip(np.minimum(np.minimum(u, 1 - u) * 4, np.minimum(v, 1 - v) * 10), 0, 1)
-    offset = polarity * (height * 255 - 176) / 96 * depth * .050 * edge / max(view[2], .45)
+    offset = polarity * (height * 255 - 176) / 96 * depth * .050 * edge / np.maximum(view[2], .45)
     au = np.clip(u + view[0] * offset / .205, .5 / 512, 511.5 / 512)
     av = np.clip(v + view[1] * offset / .794, 0, 1)
     art = atlas.sample(au, (64.5 + av * 1983) / 4096)

@@ -102,7 +102,7 @@ class AtlasPreview:
             return digital_finish.preview(self,self.mode,angle,u,v)
         if self.mode=='cd':
             import disc_tattoo
-            return display(disc_tattoo.preview(self, angle, u, v))
+            return display(disc_tattoo.preview(self, angle, u, v, view_pose=view_pose))
         if self.mode in ('multi','neon'):
             import advanced_atlas
             return advanced_atlas.render(self,angle,u,v,material=material)

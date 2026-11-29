@@ -151,7 +151,8 @@ class PreviewSchedulingTests(unittest.TestCase):
     def test_studio_light_changes_preview_without_changing_project(self):
         w=self.window
         before=w.workspace()
-        w.view_mode.setCurrentText('3D')
+        self.assertEqual(w.view_mode.currentText(),'3D')
+        w.render()
         self.wait_for(lambda:w.last_key is not None and not w.frame_worker)
         lit=w.board.frame.toImage().pixelColor(50,250)
         w.studio_light.setChecked(False)

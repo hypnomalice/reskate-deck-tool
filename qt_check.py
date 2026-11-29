@@ -10,6 +10,10 @@ def check(folder, projects):
     app = application()
     window = Creator()
     window.show()
+    assert window.view_mode.currentText() == window.board.view_mode == '3D'
+    assert window.inspector_tabs.currentWidget() is window.info_scroll and window.effect_picker.isVisible()
+    assert [window.inspector_tabs.tabText(i) for i in range(window.inspector_tabs.count())] == [
+        'Info', 'Artwork', 'Effects', 'Finish']
     window.decks = []
     for project in projects:
         deck = default_deck()
@@ -39,7 +43,7 @@ def check(folder, projects):
         for index in range(len(window.decks)):
             window.selected = index
             window.apply_deck()
-            window.inspector_tabs.setCurrentIndex(1)
+            window.inspector_tabs.setCurrentWidget(window.inspectors)
             start = time.monotonic()
             while (window.renderer is None and window.clip is None) or window.board.frame is None or window.last_key is None or window.last_key[0]!=window.revision:
                 app.processEvents()
@@ -109,7 +113,9 @@ def check(folder, projects):
                 assert adjustment.rect().contains(adjustment.spin.geometry())
             window.grab().save(str(Path(folder)/f'Cutroom-layout-{size[0]}x{size[1]}.png'))
         assert not window.windowIcon().isNull()
-        window.view_mode.setCurrentText('3D')
+        assert window.view_mode.currentText() == '2D'
+        window.close_placement()
+        assert window.view_mode.currentText() == '3D'
         app.processEvents()
         assert window.board.view_mode=='3D'
         window.grab().save(str(Path(folder)/'preview-3d.png'))
@@ -120,7 +126,6 @@ def check(folder, projects):
         app.processEvents()
         assert window.board.view_mode==window.large_board.view_mode=='2D'
         window.large.close()
-        window.close_placement()
         window.selected = 0
         window.apply_deck()
         start = time.monotonic()
@@ -184,8 +189,25 @@ def check(folder, projects):
                 window.export(False)
                 assert not window.busy and len(exported)==2
             window.export_mode.setCurrentIndex(0)
+        layered_glass = []
+        if window.board.stock_model is not None:
+            for mode, finish in (('glass','display'), ('case','frosted')):
+                window.current().update(mode=mode, images=[projects[0]['images'][0],None],
+                                        **{mode:dict(finish=finish)})
+                window.apply_deck()
+                start = time.monotonic()
+                while window.display_revision != window.revision or window.board.stock_glass is None:
+                    app.processEvents()
+                    time.sleep(.005)
+                    if time.monotonic()-start>15:
+                        raise AssertionError(window.status.text())
+                assert window.board.stock_glass.mode == mode
+                window.board.grab()
+                assert window.board.stock_key is not None and not window.board.stock_image.isNull()
+                layered_glass.append(finish)
         return dict(frontend='Cutroom / Qt',preview_modes=modes,sliders=True,responsive_layout=True,
-                    view_switch=True,standard_deck_uv_mapping=True,camera_linked=True,export_texture_preview=True,native_zip_export=True,native_folder_export=True)
+                    view_switch=True,standard_deck_uv_mapping=True,camera_linked=True,export_texture_preview=True,native_zip_export=True,native_folder_export=True,
+                    layered_glass=layered_glass)
     finally:
         window.baseline = window.workspace()
         window.close()

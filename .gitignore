@@ -14,6 +14,8 @@ last-error.txt
 
 assets/jiggle-runtime/jiggle_preview.dll
 assets/shaker-runtime/shaker_preview.dll
+assets/stock-preview/stock_preview.dll
+/stock-cache/
 native/build/
 
 !assets/transparency/*.fbmod

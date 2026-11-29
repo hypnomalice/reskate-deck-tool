@@ -31,6 +31,7 @@ import disc_tattoo
 import disc_tattoo_ui
 import legacy_effects_ui
 import surface_finish
+import stock_preview
 from effect_preview import AtlasPreview
 from app_version import APP_VERSION
 from studio_ui import MODES, QUOTES, APP_NAME
@@ -150,9 +151,16 @@ class Board(QWidget):
     def __init__(self):
         super().__init__()
         self.frame = None
+        self.stock_model = None
+        self.stock_enabled = True
+        self.stock_artwork = None
+        self.stock_glass = None
+        self.stock_lighting = True
+        self.stock_key = None
+        self.stock_image = None
         self.wood = '#9a7855'
         self.guides = True
-        self.view_mode = '2D'
+        self.view_mode = '3D'
         self.yaw, self.pitch = 0., 0.
         self.drag_position = None
         self.edit_artwork=False
@@ -195,15 +203,43 @@ class Board(QWidget):
 
     def mouseDoubleClickEvent(self,event):
         if self.edit_artwork:return
-        self.yaw,self.pitch=0.,0.
+        self.yaw,self.pitch=0.,(-4. if self.view_mode=='3D' and
+                               (self.stock_artwork is not None or self.stock_glass is not None) else 0.)
         self.orbit_changed.emit(self.yaw,self.pitch,False)
         self.update()
+
+    def paint_stock(self,painter):
+        ratio = min(max(1.5,self.devicePixelRatioF()),1500/max(self.width(),self.height(),1))
+        width,height = max(1,int(self.width()*ratio)),max(1,int(self.height()*ratio))
+        key = (id(self.stock_model),id(self.stock_artwork),id(self.stock_glass),
+               self.yaw,self.pitch,width,height,self.stock_lighting)
+        if self.stock_key != key:
+            try:
+                draw,source = ((self.stock_model.glass_frame,self.stock_glass) if self.stock_glass is not None
+                               else (self.stock_model.frame,self.stock_artwork))
+                pixels = draw(source,(width,height),self.yaw,self.pitch,lit=self.stock_lighting)
+            except (ValueError,OSError):
+                return False
+            self.stock_image=QImage(pixels.data,width,height,width*4,QImage.Format_RGBA8888).copy()
+            self.stock_key=key
+        painter.drawImage(self.rect(),self.stock_image)
+        if self.guides:
+            painter.setPen(QPen(QColor('#bec8d1'),1,Qt.DashLine))
+            painter.setBrush(Qt.NoBrush)
+            for u,v in board_preview.mounting_ports():
+                x,y=self.stock_model.project((u-.5)*.26,.5-v,-.004,self.width(),self.height(),
+                                             self.yaw,self.pitch)
+                painter.drawEllipse(QPointF(x,y),2,2)
+        return True
 
     def paintEvent(self,event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.fillRect(self.rect(),QColor('#191c20'))
+        if self.view_mode=='3D' and self.stock_enabled and self.stock_model is not None and not self.edit_artwork:
+            if (self.frame is None or self.stock_artwork is not None or self.stock_glass is not None) and self.paint_stock(painter):
+                return
         if self.view_mode=='3D' and self.frame is not None:
             from board_view import draw_3d
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -309,6 +345,7 @@ class Creator(QMainWindow):
         self.started = time.monotonic()
         self.last_key = self.large = self.path = self.release = self.placement_index = None
         self.placement_open = False
+        self.preview_view_before_placement = '3D'
         self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
         self.preview_timer.setInterval(150)
@@ -316,6 +353,8 @@ class Creator(QMainWindow):
         self.build_ui()
         from editor_layout import install
         install(self)
+        import viewport_layout
+        viewport_layout.install(self)
         self.apply_deck()
         self.baseline = self.workspace()
         self.poll_timer = QTimer(self)
@@ -408,10 +447,14 @@ class Creator(QMainWindow):
         self.path = Path(path)
         self.project_title.setText(self.path.stem)
         self.apply_deck()
+        self.inspector_tabs.setCurrentWidget(self.info_scroll)
         self.baseline = self.workspace()
 
     def set_busy(self,busy):
         self.busy = busy
+        if hasattr(self,'deck_rail'):
+            self.deck_rail.setEnabled(not busy)
+            self.inspector_tabs.setEnabled(not busy)
         for widget in (self.settings,self.tabs,self.add_button,self.export_button,self.pack_button,self.export_mode,self.export_change,self.strength,self.bands,self.convergence,self.invert,self.placement,self.ghost_box,*self.layer_depth_controls):
             widget.setEnabled(not busy)
         if not busy:
@@ -425,7 +468,9 @@ class Creator(QMainWindow):
         try:
             for d in projects:
                 engine.validate_name(d['name'])
-                if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not (d['mode']=='cd' and disc_tattoo.project_settings(d)['depth_mode']=='flat') and not all(d['images'])):
+                if disc_tattoo.waiting_for_depth(d):
+                    raise ValueError(f'Choose a Disc Tattoo depth map for {d["name"]} or select Flat artwork.')
+                if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker','cd') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not all(d['images'])):
                     raise ValueError('Choose the images for '+d['name']+'.')
             if len({engine.validate_name(d['name']).casefold() for d in projects})!=len(projects):
                 raise ValueError('Give each deck a different name.')
@@ -757,6 +802,9 @@ class Creator(QMainWindow):
             browse = button('Browse…',lambda checked=False,i=index:self.choose(i),row)
             self.image_names.append(name)
             self.image_buttons.append(browse)
+            if index==1:
+                self.clear_disc_depth_button = button('Clear',self.clear_disc_depth,row)
+                self.clear_disc_depth_button.setAccessibleName('Clear depth map')
             images.addLayout(row)
         self.multi_panel=QGroupBox('Lenticular pictures · 2–8')
         multi=QVBoxLayout(self.multi_panel)
@@ -777,7 +825,7 @@ class Creator(QMainWindow):
         self.swap_button = button('Swap images',self.swap,row)
         images.addLayout(row)
         row = QHBoxLayout()
-        self.auto_button = button('Generate auto depthmap',self.auto_depth,row)
+        self.auto_button = button('Auto-generate depth map…',self.auto_depth,row)
         self.auto_help = help_button('AI-generated depth is an estimate. A carefully made depth map is more accurate. An optional local component may need downloading.',row)
         images.addLayout(row)
         self.fit = QComboBox()
@@ -838,8 +886,8 @@ class Creator(QMainWindow):
         row.addWidget(self.preview_title)
         row.addStretch()
         self.view_mode = QComboBox()
-        self.view_mode.addItems(['2D','3D'])
-        self.view_mode.setToolTip('Both views use the standard deck artwork mapping. 3D is a procedural shape preview, not game lighting. Drag to orbit and change the effect together; double-click to reset.')
+        self.view_mode.addItems(['3D','2D'])
+        self.view_mode.setToolTip('Drag in 3D to orbit. Double-click to reset. The local stock board uses approximate lighting.')
         self.view_mode.currentTextChanged.connect(self.preview_view_changed)
         row.addWidget(self.view_mode)
         self.export_preview = QPushButton('Export texture')
@@ -1156,7 +1204,40 @@ class Creator(QMainWindow):
             self.deck_list.blockSignals(True)
             self.deck_list.clear();self.deck_list.addItems([d['name'] or 'Untitled deck' for d in self.decks])
             self.deck_list.setCurrentRow(self.selected);self.deck_list.blockSignals(False)
+            if hasattr(self,'deck_search'):
+                self.refresh_deck_filter()
         self.update_export_controls()
+
+    def refresh_deck_filter(self,*args):
+        query = self.deck_search.text().strip().casefold()
+        matched = 0
+        for index in range(self.deck_list.count()):
+            item = self.deck_list.item(index)
+            visible = query in item.text().casefold()
+            item.setHidden(not visible)
+            matched += visible
+        total = self.deck_list.count()
+        self.deck_count.setText(f'{matched} of {total} decks' if query else
+                               f'{total} deck' if total==1 else f'{total} decks')
+
+    def load_stock_cache(self,path,quiet=False):
+        try:
+            model = stock_preview.StockBoard(path)
+        except (OSError, ValueError) as error:
+            if not quiet:
+                QMessageBox.warning(self,'Stock board cache',str(error))
+            return False
+        self.board.stock_model = model
+        if self.large:
+            self.large_board.stock_model = model
+        return True
+
+    def choose_stock_cache(self):
+        location=QFileDialog.getExistingDirectory(self,'Choose local stock board cache')
+        if location and self.load_stock_cache(location):
+            self.stock_preview_enabled.setChecked(True)
+            self.view_mode.setCurrentText('3D')
+            self.render_reset()
 
     def apply_deck(self):
         self.loading = True
@@ -1232,19 +1313,22 @@ class Creator(QMainWindow):
             self.effect_picker.blockSignals(True)
             self.effect_picker.setCurrentIndex(self.mode.currentIndex()+1 if chosen else 0)
             self.effect_picker.blockSignals(False)
-            self.inspector_tabs.setVisible(chosen)
+            self.inspector_tabs.setVisible(chosen or hasattr(self,'deck_rail'))
         names = {'shaker':('Background artwork','Unused'),'jiggle':('Artwork','Depth map (optional)'), 'glass':('Bottom label' if self.current().get('glass',{}).get('finish')=='liquid' else 'Embedded artwork','Unused'), 'crystal':('Embedded artwork','Unused'),'case':('Internal artwork','Unused'),'eink':('Page 1','Page 2'),'glitch':('Artwork','Unused'),'classic':('Image A','Image B'),'depth':('Colour image','Depth map'),'ghost':('Colour image','Depth map'),'cd':('Artwork','Depth map'),'legacy_cd':('Artwork','Depth map'),'liquid':('Front image (transparent PNG)','Background'),'layers':('Foreground (transparency supported)','Background'),'gif':('Animation','Unused'),'metal':('Graphic','Unused'),'ink':('Graphic','Reveal mask (white reveals ink)'),'window':('Front frame (transparent PNG)','Background'),'neon':('Artwork','Glow mask (white glows, black stays unlit)')}[mode]
         self.lenticular.setVisible(mode in ('depth','layers'))
         self.lenticular_help.setVisible(mode in ('depth','layers'))
         self.lenticular.setEnabled(not self.busy)
         disc_depth = mode == 'cd' and disc_tattoo.project_settings(self.current())['depth_mode'] == 'mask'
+        self.image_buttons[1].setText('Choose depth map…' if mode=='cd' else 'Upload second layer…')
+        self.clear_disc_depth_button.setVisible(mode=='cd')
+        self.clear_disc_depth_button.setEnabled(bool(self.current()['images'][1]))
         for i,label in enumerate(self.image_labels):
-            label.setText(names[i])
+            label.setText('Depth map (optional for flat artwork)' if mode == 'cd' and i == 1 else names[i])
             self.image_names[i].setText(Path(self.current()['images'][i]).name if self.current()['images'][i] else '')
             for w in (label,self.image_names[i],self.image_buttons[i]):
-                w.setVisible(i==0 or (mode != 'cd' or disc_depth) and (mode not in ('gif','metal','glitch','glass','case','crystal','shaker') and not (mode=='neon' and self.neon_method.currentIndex()==1)))
+                w.setVisible(i==0 or (mode not in ('gif','metal','glitch','glass','case','crystal','shaker') and not (mode=='neon' and self.neon_method.currentIndex()==1)))
         for w in (self.auto_button,self.auto_help):
-            w.setVisible(mode in ('depth','ghost','legacy_cd') or disc_depth)
+            w.setVisible(mode in ('depth','ghost','cd','legacy_cd'))
         self.case_box.setVisible(False)
         self.crystal_box.setVisible(False)
         self.transparency_box.setVisible(mode in ('glass','case','crystal','shaker'))
@@ -1435,6 +1519,8 @@ class Creator(QMainWindow):
         self.remember()
         self.tabs.setTabText(self.selected,self.name.text() or 'Untitled deck')
         if hasattr(self,'deck_list') and self.deck_list.item(self.selected):self.deck_list.item(self.selected).setText(self.name.text() or 'Untitled deck')
+        if hasattr(self,'deck_search'):
+            self.refresh_deck_filter()
 
     def add_deck(self):
         if self.busy:
@@ -1445,7 +1531,10 @@ class Creator(QMainWindow):
             number += 1
         self.decks.append(default_deck(f'My deck {number}'))
         self.selected = len(self.decks)-1
+        if hasattr(self,'deck_search'):
+            self.deck_search.clear()
         self.apply_deck()
+        self.inspector_tabs.setCurrentWidget(self.info_scroll)
 
     def select_deck(self,index):
         if index<0 or index==self.selected or self.loading:
@@ -1468,11 +1557,16 @@ class Creator(QMainWindow):
         self.apply_deck()
 
     def choose(self,index):
-        path,_ = QFileDialog.getOpenFileName(self,'Choose image','','Images (*.gif *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)')
+        title = 'Choose Disc Tattoo depth map' if index==1 and self.current()['mode']=='cd' else 'Choose image'
+        path,_ = QFileDialog.getOpenFileName(self,title,'','Images (*.gif *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)')
         if path:
             self.current()['images'][index] = path
             self.update_mode()
             self.schedule()
+
+    def clear_disc_depth(self):
+        self.current()['images'][1] = None
+        self.changed()
 
     def swap(self):
         self.current()['images'].reverse()
@@ -1504,12 +1598,16 @@ class Creator(QMainWindow):
             self.lens_source_key = self.clip_path = None
             self.display_revision = -1
             self.board.frame = None
+            self.board.stock_artwork = None
+            self.board.stock_glass = None
             self.board.update()
             self.thumb.clear()
             for _,image in self.detail_images:
                 image.setPixmap(None)
             if self.large:
                 self.large_board.frame = None
+                self.large_board.stock_artwork = None
+                self.large_board.stock_glass = None
                 self.large_board.update()
         self.update_inspectors()
         self.status.setText('Updating preview…' if self.board.frame is not None else 'Preparing preview…')
@@ -1521,7 +1619,7 @@ class Creator(QMainWindow):
             return
         self.remember()
         d = copy.deepcopy(self.current())
-        if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not (d['mode']=='cd' and disc_tattoo.project_settings(d)['depth_mode']=='flat') and not all(d['images'])):
+        if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker','cd') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not all(d['images'])):
             self.status.setText('Choose the images for this effect.')
             self.make_thumbnail()
             return
@@ -1563,7 +1661,7 @@ class Creator(QMainWindow):
                         sources = []
                         paths=(d['images'][:1] if d['mode'] in ('metal','glitch','glass','case','crystal') or (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') else d['images'])+([d['middle_image']] if d['mode'] in ('layers','window') and d.get('middle_image') else [])
                         for path in paths:
-                            if path is None and d['mode'] in ('jiggle', 'cd'):
+                            if not path and d['mode'] in ('jiggle', 'cd'):
                                 sources.append(Image.new('RGBA',(512,2048),(0,0,0,255)));continue
                             with Image.open(path) as source:
                                 source = ImageOps.exif_transpose(source).convert('RGBA')
@@ -1618,6 +1716,8 @@ class Creator(QMainWindow):
                                 atlas = cd_finish.pack(*images,cfg)
                             else:
                                 cfg = disc_tattoo.project_settings(d)
+                                if disc_tattoo.waiting_for_depth(d):
+                                    cfg['depth_mode'] = 'flat'
                                 atlas = disc_tattoo.pack(*images,cfg,disc_tattoo.frame_mask(d,cfg))
                         preview = AtlasPreview(atlas, preview_mode)
                         thumbs = [preview.render(angle, (128, 512)) for angle in (-.4, .4)]
@@ -1715,7 +1815,10 @@ class Creator(QMainWindow):
                         self.clip_path = self.current()['images'][0] if self.clip else None
                         if (self.clip or self.current()['mode'] in ('glitch','jiggle') or (self.current()['mode']=='glass' and self.current().get('glass',{}).get('finish')=='water')) and self.isVisible():self.animation_timer.start()
                         else:self.animation_timer.stop()
-                        self.status.setText('Ready · preview before game lighting')
+                        if disc_tattoo.waiting_for_depth(self.current()):
+                            self.status.setText('Flat preview · choose or generate a depth map in Artwork')
+                        else:
+                            self.status.setText('Ready · preview before game lighting')
                         self.last_key = None
                         self.render()
                         self.make_thumbnail()
@@ -1867,11 +1970,18 @@ class Creator(QMainWindow):
                 snapshot.jiggle_layer_view=self.spring_layer_view.currentText()
                 snapshot.jiggle_mask_overlay=self.spring_mask_overlay.isChecked()
             self.frame_worker = True
+            disc_view = (surface_state[2:4] if mode=='cd' and surface_state[0]=='3D' and
+                         self.board.stock_model is not None and self.stock_preview_enabled.isChecked()
+                         and not key[-2] else None)
             def draw():
                 try:
-                    image=self.effect_frame(snapshot,angle,size,key)
+                    image=(snapshot.render(angle,size,view_pose=disc_view) if disc_view is not None
+                           else self.effect_frame(snapshot,angle,size,key))
                     crop=__import__('jiggle_preview_ui').detail(snapshot,angle,key[7][2:4]) if mode=='jiggle' else None
                     image=self.prepare_surface(image,key)
+                    glass = getattr(snapshot,'stock_glass',None)
+                    if glass is not None and key[7][0]=='3D' and not key[-2]:
+                        image.info['stock_glass']=glass
                     if crop is not None:image.info['springs_detail']=crop
                     result = (key,image,None)
                 except Exception as exc:
@@ -1924,6 +2034,7 @@ class Creator(QMainWindow):
 
     @staticmethod
     def prepare_surface(image,key):
+        stock_artwork = image
         emission=image.info.get('linear_emission')
         image=board_preview.map_artwork(image)
         view,lit,yaw,pitch=key[7]
@@ -1934,6 +2045,8 @@ class Creator(QMainWindow):
             alpha=image.getchannel('A') if image.mode=='RGBA' else None
             image=shade(image,yaw,pitch,emission=map_emission(emission,image.size) if emission is not None else None)
             if alpha is not None:image.putalpha(alpha)
+        if view=='3D':
+            image.info['stock_artwork']=stock_artwork
         return image
 
     def present_frame(self, image, key, prepared=False):
@@ -1944,6 +2057,22 @@ class Creator(QMainWindow):
         use_export_texture = key[-2]
         cd_on=self.current().get('mode')=='cd'
         self.preview_title.setText('Transparent material · approximate lighting' if mode in ('glass','case','crystal','shaker') else 'Disc Tattoo preview · approximate lighting' if cd_on else f'{legacy_effects_ui.MODES[mode]} preview · approximate lighting' if mode in legacy_effects_ui.MODES else 'Deck preview · positioning' if self.live_placement and not self.clip else 'Deck preview · export texture' if use_export_texture else 'Deck preview')
+        art = glass = None
+        if (self.board.stock_model is not None and self.stock_preview_enabled.isChecked() and
+                key[7][0]=='3D' and not use_export_texture and not self.live_placement and not self.board.edit_artwork):
+            glass = image.info.get('stock_glass')
+            if mode in stock_preview.SUPPORTED:
+                source = image.info.get('stock_artwork') if prepared else image
+                art = stock_preview.rgb(source) if source is not None else None
+        for board in ([self.board,self.large_board] if self.large else [self.board]):
+            board.stock_artwork=art
+            board.stock_glass=glass
+            board.stock_lighting=key[7][1]
+            board.stock_key=None
+        if art is not None:
+            self.preview_title.setText('Stock 3D · estimated lighting')
+        elif glass is not None:
+            self.preview_title.setText('Glass 3D · estimated lighting')
         if not prepared:
             image = board_preview.map_artwork(image)
         pixmap = QPixmap.fromImage(qt_image(image))
@@ -2104,14 +2233,14 @@ class Creator(QMainWindow):
 
     def adjust_image(self):
         self.placement_open = True
-        self.inspector_tabs.setCurrentIndex(0)
+        self.inspector_tabs.setCurrentWidget(self.artwork_scroll)
         self.update_inspectors()
         self.artwork_scroll.ensureWidgetVisible(self.placement)
         self.choose_placement(self.placement_choice.currentIndex())
 
     def close_placement(self):
         self.placement_open = False
-        self.inspector_tabs.setCurrentIndex(1)
+        self.inspector_tabs.setCurrentWidget(self.inspectors)
         self.update_inspectors()
 
     def update_inspectors(self):
@@ -2119,19 +2248,24 @@ class Creator(QMainWindow):
         self.detail_box.setVisible(lens)
         self.placement.setVisible(True)
         if hasattr(self,'inspector_tabs'):
-            self.placement_open=self.inspector_tabs.currentIndex()==0
+            self.placement_open=self.inspector_tabs.currentWidget() is self.artwork_scroll
             self.board.edit_artwork=self.placement_open
             if self.placement_open and self.placement_index is None:self.choose_placement(self.placement_choice.currentIndex())
 
     def inspector_tab_changed(self,index):
-        self.placement_open=index==0
-        self.board.edit_artwork=index==0
-        self.board.setCursor(Qt.SizeAllCursor if index==0 else Qt.ArrowCursor)
-        if index==0:
+        editing = self.inspector_tabs.widget(index) is self.artwork_scroll
+        was_editing = self.board.edit_artwork
+        self.placement_open = self.board.edit_artwork = editing
+        self.board.setCursor(Qt.SizeAllCursor if editing else Qt.ArrowCursor)
+        if editing:
+            if not was_editing:
+                self.preview_view_before_placement = self.view_mode.currentText()
             self.view_mode.setCurrentText('2D')
             self.choose_placement(self.placement_choice.currentIndex())
-        self.view_mode.setEnabled(index!=0)
-        if index!=0:self.finish_placement()
+        elif was_editing:
+            self.view_mode.setCurrentText(self.preview_view_before_placement)
+            self.finish_placement()
+        self.view_mode.setEnabled(not editing)
 
     def drag_artwork(self,dx,dy):
         if not self.placement_open or self.busy:return
@@ -2226,6 +2360,11 @@ class Creator(QMainWindow):
         self.large_board.yaw,self.large_board.pitch = self.board.yaw,self.board.pitch
         self.large_board.guides = self.guides.isChecked()
         self.large_board.wood = self.board.wood
+        self.large_board.stock_model = self.board.stock_model
+        self.large_board.stock_artwork = self.board.stock_artwork
+        self.large_board.stock_glass = self.board.stock_glass
+        self.large_board.stock_enabled = self.board.stock_enabled
+        self.large_board.stock_lighting = self.board.stock_lighting
         layout.addWidget(self.large_board,1)
         angle = Adjustment('Viewing angle',self.angle.value(),-100,100)
         angle.changed.connect(lambda value:self.angle.spin.setValue(value))

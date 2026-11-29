@@ -2,6 +2,7 @@
 import numpy as np
 from PIL import Image,ImageColor
 from effect_preview import AtlasPreview,display
+import glass_mesh_preview
 import transparency_finish as finish
 
 
@@ -22,8 +23,10 @@ def cut_field(u,v):
 
 
 class TransparencyPreview(AtlasPreview):
-    def __init__(self,atlas,mode,value=None):
+    def __init__(self,atlas,mode,value=None,*,stock=True):
         super().__init__(atlas,mode);self.optics=finish.settings(mode,value);self.clock_seconds=0.
+        self.stock_glass = (glass_mesh_preview.GlassArtwork(atlas,mode,self.optics)
+                            if stock and glass_mesh_preview.supported(mode,self.optics) else None)
     def set_lens_strength(self,value):pass
     def artwork_inset(self,u,v):
         return (u>.04)&(u<.96)&(v>.015)&(v<.985)

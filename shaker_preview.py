@@ -52,7 +52,7 @@ end
 
 class ShakerPreview(TransparencyPreview):
     def __init__(self,prepared,value=None):
-        super().__init__(prepared['atlas'],'glass',value)
+        super().__init__(prepared['atlas'],'glass',value,stock=False)
         self.mode='shaker';self.prepared=prepared;self.solver=Simulation(prepared)
         self.poses=self.solver.step();self.count=len(prepared['pieces']);self.rim=prepared['config']['rim']
         self.banks=[]
