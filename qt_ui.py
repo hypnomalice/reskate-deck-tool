@@ -13,11 +13,11 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, Signal, QSettings, QObject, QEvent, QSignalBlocker
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPalette, QImage
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPalette, QImage, QKeySequence
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QFormLayout, QLabel, QPushButton, QToolButton, QLineEdit, QComboBox, QSlider,
-    QDoubleSpinBox, QAbstractSpinBox, QCheckBox, QGroupBox, QScrollArea, QSplitter,
-    QListWidget, QTabBar, QInputDialog, QFileDialog, QColorDialog, QMessageBox, QDialog, QTextBrowser, QTabWidget)
+    QDoubleSpinBox, QAbstractSpinBox, QCheckBox, QGroupBox, QScrollArea, QSplitter, QSizePolicy,
+    QListWidget, QTabBar, QInputDialog, QFileDialog, QColorDialog, QMessageBox, QDialog, QDialogButtonBox, QTextBrowser, QTabWidget)
 
 import creator_engine as engine
 import animation
@@ -32,13 +32,14 @@ import disc_tattoo_ui
 import legacy_effects_ui
 import surface_finish
 import stock_preview
+import shaker_ui
 from effect_preview import AtlasPreview
 from app_version import APP_VERSION
 from studio_ui import MODES, QUOTES, APP_NAME
 
 ROOT = Path(__file__).resolve().parent
 THEME = '''
-QWidget { color:#e4e7eb; font-size:12px; }
+QWidget { color:#e4e7eb; }
 QMainWindow,QDialog { background:#24272b; }
 QScrollArea { border:0; }
 QGroupBox { border:1px solid #41474e; border-radius:4px; margin-top:9px; padding:12px 9px 9px; }
@@ -96,6 +97,7 @@ class Adjustment(QWidget):
         box.setSpacing(4)
         top = QHBoxLayout()
         self.title = QLabel(title)
+        self.title.setWordWrap(True)
         top.addWidget(self.title)
         top.addStretch()
         if tip:
@@ -107,6 +109,7 @@ class Adjustment(QWidget):
         self.spin.setFixedWidth(78)
         self.spin.setKeyboardTracking(False)
         self.spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.spin.installEventFilter(self)
         top.addWidget(self.spin)
         for label, delta in [('−',-1),('+',1)]:
             tool = QToolButton()
@@ -123,6 +126,12 @@ class Adjustment(QWidget):
         self.slider.valueChanged.connect(self.spin.setValue)
         self.spin.valueChanged.connect(self._changed)
         self.set_value(value)
+
+    def eventFilter(self,watched,event):
+        if watched is self.spin and event.type()==QEvent.Resize:
+            # The stylesheet leaves the editor too narrow with spin buttons hidden.
+            self.spin.lineEdit().setMinimumWidth(max(0,event.size().width()-14))
+        return super().eventFilter(watched,event)
 
     def _changed(self,value):
         self.slider.blockSignals(True)
@@ -166,6 +175,9 @@ class Board(QWidget):
         self.edit_artwork=False
         self.artwork_rect=None
         self.setMinimumSize(250,180)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName('Deck preview')
+        self.setAccessibleDescription('In 3D, use arrow keys to orbit and Home to reset. In Artwork, use the placement controls to position the image.')
 
     def mousePressEvent(self,event):
         if self.edit_artwork and event.button()==Qt.LeftButton:
@@ -202,10 +214,38 @@ class Board(QWidget):
         else:super().wheelEvent(event)
 
     def mouseDoubleClickEvent(self,event):
-        if self.edit_artwork:return
+        if not self.edit_artwork:
+            self.reset_orbit()
+
+    def reset_orbit(self):
         self.yaw,self.pitch=0.,(-4. if self.view_mode=='3D' and
                                (self.stock_artwork is not None or self.stock_glass is not None) else 0.)
         self.orbit_changed.emit(self.yaw,self.pitch,False)
+        self.update()
+
+    def keyPressEvent(self,event):
+        if self.view_mode=='3D' and not self.edit_artwork and not event.modifiers():
+            key=event.key()
+            if key==Qt.Key_Home:
+                self.reset_orbit()
+                event.accept()
+                return
+            step={Qt.Key_Left:(-5,0),Qt.Key_Right:(5,0),Qt.Key_Up:(0,-5),Qt.Key_Down:(0,5)}.get(key)
+            if step is not None:
+                self.yaw=max(-70.,min(70.,self.yaw+step[0]))
+                self.pitch=max(-65.,min(65.,self.pitch+step[1]))
+                self.orbit_changed.emit(self.yaw,self.pitch,False)
+                self.update()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def focusInEvent(self,event):
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self,event):
+        super().focusOutEvent(event)
         self.update()
 
     def paint_stock(self,painter):
@@ -236,7 +276,10 @@ class Board(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.fillRect(self.rect(),QColor('#191c20'))
+        painter.fillRect(self.rect(),QColor('#151417'))
+        if self.hasFocus():
+            painter.setPen(QPen(QColor('#d2bdff'),2))
+            painter.drawRect(self.rect().adjusted(1,1,-2,-2))
         if self.view_mode=='3D' and self.stock_enabled and self.stock_model is not None and not self.edit_artwork:
             if (self.frame is None or self.stock_artwork is not None or self.stock_glass is not None) and self.paint_stock(painter):
                 return
@@ -266,7 +309,7 @@ class Board(QWidget):
             painter.setClipPath(path)
             painter.drawPixmap(area,self.frame,QRectF(self.frame.rect()))
             painter.restore()
-        else:
+        elif not hasattr(self,'inline_prompt'):
             painter.setPen(QColor('#aeb7c1'))
             painter.drawText(self.rect(),Qt.AlignCenter,'Choose artwork to preview')
         if self.guides:
@@ -310,6 +353,50 @@ def default_deck(name='My Deck'):
         placement=[dict(zoom=1,x=0,y=0),dict(zoom=1,x=0,y=0)],
         depth=dict(strength=.04,convergence=.5,bands=1,invert=False),
         animation=dict(quality=2),wood_tint=None,wood_intensity=1)
+
+
+def artwork_issues(deck, *, for_export=False):
+    """Yield missing artwork slots in the order they appear in the editor."""
+    mode=deck['mode']
+    first,second=deck['images']
+    inputs=[('image',0,'Artwork',first)]
+    single=(mode in ('gif','metal','glitch','glass','case','crystal','shaker')
+            or mode=='neon' and deck.get('neon',{}).get('selection')=='colour')
+    if not single and (second or mode not in ('cd','jiggle')
+                       or for_export and disc_tattoo.waiting_for_depth(deck)):
+        role={'classic':'Second picture','depth':'Depth map','ghost':'Depth map','cd':'Depth map',
+              'legacy_cd':'Depth map','jiggle':'Depth map','eink':'Page 2','ink':'Reveal mask',
+              'neon':'Glow mask','layers':'Background artwork','window':'Background artwork',
+              'liquid':'Background artwork'}.get(mode,'Second image')
+        inputs.append(('image',1,role,second))
+    if mode in ('layers','window') and deck.get('middle_image'):
+        role='Middle layer' if mode=='layers' else 'Object layer'
+        inputs.append(('middle',0,role,deck['middle_image']))
+    if mode=='classic':
+        inputs.extend(('picture',i,f'Picture {i+3}',path)
+                      for i,path in enumerate(deck.get('extra_images',[])))
+    if mode=='shaker':
+        inputs.extend(('piece',i,f'Piece {i+1} PNG',piece.get('image'))
+                      for i,piece in enumerate(deck.get('shaker',{}).get('pieces') or [{}]))
+    for item in inputs:
+        path=item[3]
+        try:
+            if path and Path(path).is_file():
+                continue
+        except OSError:
+            pass
+        yield item
+
+
+def artwork_issue(deck, *, for_export=False):
+    return next(artwork_issues(deck,for_export=for_export),None)
+
+
+def artwork_message(issue):
+    _,_,label,path=issue
+    if path:
+        return f'Relink {label.lower()} ({Path(path).name} is missing).'
+    return f'Add {label.lower()}.'
 
 
 class Creator(QMainWindow):
@@ -364,6 +451,11 @@ class Creator(QMainWindow):
         self.animation_timer.timeout.connect(self.render)
         self.animation_timer.setInterval(42)
         QTimer.singleShot(1000,self.check_updates)
+        QApplication.instance().fontChanged.connect(self.refresh_application_font,Qt.QueuedConnection)
+
+    def refresh_application_font(self,_font):
+        # Reapply the theme after Qt distributes the new application font.
+        self.setStyleSheet(self.styleSheet())
 
     def hideEvent(self,event):
         if hasattr(self,'animation_timer'):self.animation_timer.stop()
@@ -376,9 +468,15 @@ class Creator(QMainWindow):
     def save_project(self):
         if self.busy:
             return False
-        path,_ = QFileDialog.getSaveFileName(self,'Save project',str(self.path or 'Deck project.json'),'Deck project (*.json)')
-        if not path:
+        return self.write_project(self.path) if self.path else self.save_project_as()
+
+    def save_project_as(self):
+        if self.busy:
             return False
+        path,_ = QFileDialog.getSaveFileName(self,'Save project as',str(self.path or 'Deck project.json'),'Deck project (*.json)')
+        return self.write_project(path) if path else False
+
+    def write_project(self,path):
         try:
             data = self.workspace()
             target = Path(path)
@@ -387,6 +485,7 @@ class Creator(QMainWindow):
             temporary.replace(target)
             self.path = target
             self.project_title.setText(target.stem)
+            self.project_title.setToolTip(str(target))
             self.baseline = data
             return True
         except Exception as exc:
@@ -427,7 +526,7 @@ class Creator(QMainWindow):
             if len(deck['extra_images'])>6:raise ValueError('Lenticular supports up to eight pictures.')
             if deck.get('middle_image'):
                 deck['middle_image']=str((Path(path).parent/deck['middle_image']).resolve())
-            for piece in deck.get('shaker',{}).get('pieces',[]):
+            for piece in shaker_ui.stored_pieces(deck.get('shaker',{})):
                 if piece.get('image'):piece['image']=str((Path(path).parent/piece['image']).resolve())
             if deck.get('thumbnail'):
                 deck['thumbnail'] = str((Path(path).parent/deck['thumbnail']).resolve())
@@ -442,10 +541,14 @@ class Creator(QMainWindow):
             for key in ('screw_mask','detail_mask'):
                 if deck.get('case',{}).get(key):deck['case'][key]=str((Path(path).parent/deck['case'][key]).resolve())
             normalized.append(deck)
+        self.project_library.show_editor()
         self.decks = normalized
         self.selected = max(0,min(data.get('selected',0),len(decks)-1))
         self.path = Path(path)
         self.project_title.setText(self.path.stem)
+        self.project_title.setToolTip(str(self.path))
+        self.deck_search.clear()
+        self.project_library.reset()
         self.apply_deck()
         self.inspector_tabs.setCurrentWidget(self.info_scroll)
         self.baseline = self.workspace()
@@ -455,8 +558,12 @@ class Creator(QMainWindow):
         if hasattr(self,'deck_rail'):
             self.deck_rail.setEnabled(not busy)
             self.inspector_tabs.setEnabled(not busy)
+            self.project_library.setEnabled(not busy)
+        self.library_button.setEnabled(not busy)
         for widget in (self.settings,self.tabs,self.add_button,self.export_button,self.pack_button,self.export_mode,self.export_change,self.strength,self.bands,self.convergence,self.invert,self.placement,self.ghost_box,*self.layer_depth_controls):
             widget.setEnabled(not busy)
+        self.update_export_controls()
+        self.update_artwork_prompt()
         if not busy:
             self.update_mode()
 
@@ -465,25 +572,19 @@ class Creator(QMainWindow):
             return
         self.remember()
         projects = copy.deepcopy(self.decks if all_decks else [self.current()])
-        try:
-            for d in projects:
-                engine.validate_name(d['name'])
-                if disc_tattoo.waiting_for_depth(d):
-                    raise ValueError(f'Choose a Disc Tattoo depth map for {d["name"]} or select Flat artwork.')
-                if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker','cd') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not all(d['images'])):
-                    raise ValueError('Choose the images for '+d['name']+'.')
-            if len({engine.validate_name(d['name']).casefold() for d in projects})!=len(projects):
-                raise ValueError('Give each deck a different name.')
-        except ValueError as exc:
-            QMessageBox.warning(self,'Check the decks',str(exc))
+        mode = self.export_mode.currentData()
+        problems = list(self.export_problems(projects,mode))
+        if problems:
+            self.update_export_controls()
+            self.update_artwork_prompt()
+            if all_decks:
+                self.show_pack_problems(problems)
+            else:
+                QMessageBox.warning(self,'Check export',problems[0][1])
             return
         title = (self.path.stem if self.path else 'Deck Pack') if all_decks else projects[0]['name']
-        mode = self.export_mode.currentData()
         folder_export = mode == 'game'
         native = mode != 'fbmod'
-        if not native and any(p.get('mode') in ('jiggle','shaker') for p in projects):
-            QMessageBox.warning(self,'Choose an installable export','Artwork Springs and Shaker need Mod ZIP or Install to game so the deck includes its movement settings.')
-            return
         if folder_export:
             folder_name,accepted = QInputDialog.getText(self,'Name your deck pack','Folder name in Mods:',text=title)
             if not accepted:
@@ -534,15 +635,112 @@ class Creator(QMainWindow):
         QSettings('hypnomalice','ReSkate Deck Tool').setValue('export/mode',self.export_mode.currentData())
         self.update_export_controls()
 
+    def export_problems(self,projects,mode):
+        names = set()
+        for index, deck in enumerate(projects):
+            label = deck['name'] or 'Untitled deck'
+            if mode=='fbmod' and deck['mode'] in ('jiggle','shaker'):
+                yield index, f'“{label}” needs Mod ZIP or Install to game to include movement settings.', ('format',)
+            try:
+                name=engine.validate_name(deck['name'])
+            except ValueError as error:
+                yield index, f'“{label}”: {error}', None
+            else:
+                if name.casefold() in names:
+                    yield index, f'“{name}” is used by more than one deck. Give each deck a different name.', None
+                names.add(name.casefold())
+            for issue in artwork_issues(deck,for_export=True):
+                yield index, f'“{label}”: {artwork_message(issue)}', issue
+
+    def export_problem(self,projects,mode):
+        first = next(self.export_problems(projects,mode),None)
+        return first[1] if first else ''
+
+    def show_pack_problems(self,problems):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Check deck pack')
+        dialog.resize(590,300)
+        layout = QVBoxLayout(dialog)
+        title = QLabel('Resolve these issues before exporting the pack.')
+        title.setWordWrap(True)
+        layout.addWidget(title)
+        issues = QListWidget()
+        issues.setObjectName('packIssues')
+        issues.setAccessibleName('Deck pack export issues')
+        issues.setWordWrap(True)
+        issues.setTextElideMode(Qt.ElideNone)
+        issues.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for _,message,_ in problems:
+            issues.addItem(message)
+        layout.addWidget(issues)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        layout.addWidget(buttons)
+        fix = buttons.addButton('Open deck',QDialogButtonBox.AcceptRole)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        issues.itemActivated.connect(lambda _:dialog.accept())
+        def update_action(row):
+            issue = problems[row][2] if row>=0 else None
+            fix.setEnabled(row>=0)
+            if issue and issue[0]=='format':
+                fix.setText('Choose export format…')
+            else:
+                fix.setText('Choose artwork…' if issue else 'Open deck')
+        issues.currentRowChanged.connect(update_action)
+        issues.setCurrentRow(0)
+        fix.setDefault(True)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        index,_,issue = problems[issues.currentRow()]
+        self.project_library.show_editor()
+        self.select_deck(index)
+        if issue and issue[0]=='format':
+            self.export_mode.setFocus()
+            self.export_mode.showPopup()
+        elif issue:
+            self.relink_artwork(issue)
+        else:
+            self.inspector_tabs.setCurrentWidget(self.info_scroll)
+            self.name.setFocus()
+            self.name.selectAll()
+
     def update_export_controls(self):
         mode = self.export_mode.currentData()
-        self.export_button.setText({'zip':'Export ZIP','game':'Install deck','fbmod':'Export FBMOD'}[mode])
-        self.pack_button.setText(('Install all' if mode=='game' else 'Export all')+f' ({len(self.decks)})')
-        self.pack_button.setVisible(len(self.decks)>1)
-        self.export_hint.setText({'zip':'Ready to install or share.','game':'Close the game and launcher before installing.','fbmod':'For editing in Studio.'}[mode])
-        game = str(QSettings('hypnomalice','ReSkate Deck Tool').value('native/game',''))
-        self.export_destination.setText(str(Path(game)/'Mods') if game else 'Choose your game folder on first install.')
+        in_library = hasattr(self,'project_library') and self.project_library.is_open()
+        name = self.current()['name'] or 'Untitled deck'
+        verb = 'Install' if mode=='game' else 'Export'
+        title = f'{verb} deck'
+        problem = self.export_problem([self.current()],mode)
+        self.export_button.setText(title)
+        self.export_button.setAccessibleName(f'{title} for {name}')
+        self.export_button.setToolTip(problem or f'{verb} only “{name}”.')
+        self.export_button.setEnabled(not self.busy and not problem)
+        self.export_button.setVisible(not in_library)
+        self.pack_button.setText(f'{verb} pack')
+        self.pack_button.setAccessibleName(f'{verb} all {len(self.decks)} project decks')
+        self.pack_button.setToolTip(f'{verb} all decks in this project, including decks hidden by search.')
+        self.pack_button.setEnabled(not self.busy)
+        self.pack_button.setVisible(in_library or len(self.decks)>1)
+        deck = self.current()
+        issue = artwork_issue(deck,for_export=True) if problem else None
+        if issue and not deck.get('effect_chosen') and not any(deck['images']):
+            hint = 'Choose an effect, then add artwork.'
+        else:
+            hint = artwork_message(issue) if issue else problem or f'“{name}” selected'
+        self.export_hint.setText(hint if not in_library else f'{len(self.decks)} deck' + ('s' if len(self.decks)!=1 else ''))
+        self.export_hint.setToolTip(self.export_hint.text())
+        if mode=='game':
+            game = str(QSettings('hypnomalice','ReSkate Deck Tool').value('native/game',''))
+            destination = str(Path(game)/'Mods') if game else 'Choose your game folder on first install.'
+            self.export_destination.setText(destination+' Close the game and launcher before installing.')
         self.export_destination_row.setVisible(mode=='game')
+        if hasattr(self,'remove_button'):
+            removable = not self.busy and len(self.decks)>1
+            tip = f'Remove “{name}” from this project.' if len(self.decks)>1 else 'A project needs at least one deck.'
+            self.remove_button.setToolTip(tip)
+            self.remove_button.setAccessibleName(f'Remove {name}')
+            self.remove_button.setEnabled(removable)
+            self.remove_action.setEnabled(removable)
 
     def change_export_game(self):
         self.native_export_options(True)
@@ -567,7 +765,7 @@ class Creator(QMainWindow):
             portable=None
         if force or not (Path(game)/'Skate.exe').is_file() or not (Path(game)/'Data/layout.toc').is_file():
             QMessageBox.information(self,'Native mod export',
-                'This exports compiled mod files directly, without opening Studio. Select your Skate folder and the reskate_cli.exe from your shader-capable Studio installation once. The compiler is still required; it is not bundled or downloaded.')
+                'Mod ZIP and Install to game need two paths. First choose your Skate folder, then the reskate_cli.exe from a compatible ReSkate Studio build. Deck Tool remembers both paths. You can edit and preview decks before setting this up.')
             game = QFileDialog.getExistingDirectory(self,'Choose your Skate game folder',game)
             if not game:
                 return None
@@ -724,31 +922,37 @@ class Creator(QMainWindow):
         outer = QVBoxLayout(central)
         outer.setContentsMargins(12,10,12,8)
         toolbar = QHBoxLayout()
-        button('Open project…',self.open_project,toolbar)
-        button('Save',self.save_project,toolbar)
-        toolbar.addStretch()
+        self.library_button = QPushButton('All decks')
+        self.library_button.setToolTip('Browse the decks in this project.')
+        toolbar.addWidget(self.library_button)
+        heading = QVBoxLayout()
+        heading.setSpacing(0)
         self.project_title = QLabel('Untitled project')
-        self.project_title.setAlignment(Qt.AlignCenter)
-        toolbar.addWidget(self.project_title,1)
-        toolbar.addStretch()
+        self.project_title.setTextFormat(Qt.PlainText)
+        self.project_title.setObjectName('projectTitle')
+        self.project_title.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        heading.addWidget(self.project_title)
+        self.export_hint = QLabel()
+        self.export_hint.setTextFormat(Qt.PlainText)
+        self.export_hint.setObjectName('muted')
+        self.export_hint.setWordWrap(True)
+        self.export_hint.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        heading.addWidget(self.export_hint)
+        toolbar.addLayout(heading,1)
+        button('Save',self.save_project,toolbar)
         self.update_button = button('Update available',self.open_update,toolbar)
         self.update_button.hide()
-        outer.addLayout(toolbar)
-        export_row = QHBoxLayout()
-        export_row.addWidget(QLabel('Export as'))
         self.export_mode = QComboBox()
+        self.export_mode.setAccessibleName('Export format')
         for label,key in [('Mod ZIP','zip'),('Install to game','game'),('FBMOD','fbmod')]:
             self.export_mode.addItem(label,key)
         preferences = QSettings('hypnomalice','ReSkate Deck Tool')
         self.export_mode.setCurrentIndex(max(0,self.export_mode.findData(preferences.value('export/mode','zip'))))
         self.export_mode.currentIndexChanged.connect(self.export_mode_changed)
-        export_row.addWidget(self.export_mode)
-        self.export_hint = QLabel()
-        export_row.addWidget(self.export_hint,1)
-        self.export_button = button('Export ZIP',lambda:self.export(False),export_row)
-        self.pack_button = button('Export all',lambda:self.export(True),export_row)
-        self.pack_button.setObjectName('primary')
-        outer.addLayout(export_row)
+        toolbar.addWidget(self.export_mode)
+        self.pack_button = button('Export pack',lambda:self.export(True),toolbar)
+        self.export_button = button('Export deck',lambda:self.export(False),toolbar)
+        outer.addLayout(toolbar)
         self.export_destination_row = QWidget()
         destination_layout = QHBoxLayout(self.export_destination_row)
         destination_layout.setContentsMargins(0,0,0,0)
@@ -895,7 +1099,8 @@ class Creator(QMainWindow):
         self.export_preview.setToolTip('Prepare the actual exported BC7 texture in the background. Includes export placement and depth views. Static decks only; lighting and shape remain approximate. Editing returns to fast preview.')
         self.export_preview.toggled.connect(self.export_texture_checked)
         row.addWidget(self.export_preview)
-        button('Enlarge…',self.enlarge,row)
+        self.preview_enlarge = button('Enlarge',self.enlarge,row)
+        self.preview_enlarge.setToolTip('Open a larger deck preview.')
         right.addLayout(row)
         row = QHBoxLayout()
         self.guides = QCheckBox('Truck guides')
@@ -961,7 +1166,7 @@ class Creator(QMainWindow):
         note.setObjectName('muted')
         right.addWidget(note)
         splitter.addWidget(preview)
-        effectbox = QGroupBox('Effect settings')
+        effectbox = QWidget()
         effects = QVBoxLayout(effectbox)
         self.case_box=QGroupBox('Plastic shell (simulated)')
         case_layout=QVBoxLayout(self.case_box)
@@ -994,7 +1199,7 @@ class Creator(QMainWindow):
         transparency_ui.install(self,effects,Adjustment)
         import jiggle_ui
         jiggle_ui.install(self,effects,Adjustment)
-        __import__('shaker_ui').install(self,effects)
+        shaker_ui.install(self,effects)
         self.crystal_box=QGroupBox('Cut crystal')
         crystal_layout=QVBoxLayout(self.crystal_box)
         self.crystal_tint=QPushButton('Crystal tint');self.crystal_tint.clicked.connect(self.choose_crystal_tint);crystal_layout.addWidget(self.crystal_tint)
@@ -1117,18 +1322,33 @@ class Creator(QMainWindow):
         disclaimer = QLabel('<u>DISCLAIMER</u>')
         disclaimer.setToolTip("If something breaks, please report it.\nIn-game shadows and banding are known issues\nand are being worked on.")
         footer.addWidget(disclaimer)
-        dependency=QLabel('Effects require <a href="https://thunderstore.io/c/reskate/p/IdolRiot/Sofis_Deck_Effect_Core/">SDEC: Sofis Deck Effect Core</a> · enable one current copy.')
+        dependency=QLabel('In-game effects require <a style="color:#91baff" href="https://thunderstore.io/c/reskate/p/IdolRiot/Sofis_Deck_Effect_Core/">SDEC: Sofis Deck Effect Core</a>.')
+        dependency.setTextInteractionFlags(Qt.LinksAccessibleByMouse|Qt.LinksAccessibleByKeyboard)
         dependency.setOpenExternalLinks(True);dependency.setWordWrap(True);outer.addWidget(dependency)
 
         self.status = QLabel('Choose artwork to begin.')
         self.status.setObjectName('muted')
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
         footer.addWidget(self.status,1)
         footer.addWidget(QLabel(self.quote))
         outer.addLayout(footer)
-        for name,items in [('File',[('Open project…',self.open_project),('Save',self.save_project),('Export setup…',lambda:self.native_export_options(True)),('Convert older packs for SDEC…',self.update_fbmods)]),('Deck',[('Add deck',self.add_deck),('Remove selected',lambda:self.remove_deck(self.selected))]),('View',[('Enlarge preview',self.enlarge)]),('Help',[('Guide',self.guide)])]:
+        file_actions = [('Open project…',self.open_project,QKeySequence.StandardKey.Open),
+                        ('Save',self.save_project,QKeySequence.StandardKey.Save),
+                        ('Save As…',self.save_project_as,QKeySequence.StandardKey.SaveAs),
+                        ('Export setup…',lambda:self.native_export_options(True),None),
+                        ('Convert older packs for SDEC…',self.update_fbmods,None)]
+        for name,items in [('File',file_actions),
+                           ('Deck',[('Add deck',self.add_deck,None),('Remove selected',lambda:self.remove_deck(self.selected),None)]),
+                           ('View',[('Enlarge preview',self.enlarge,None)]),
+                           ('Help',[('Guide',self.guide,None)])]:
             menu = self.menuBar().addMenu(name)
-            for text,action in items:
-                menu.addAction(text,action)
+            for text,handler,shortcut in items:
+                action = menu.addAction(text,handler)
+                if shortcut:
+                    action.setShortcuts(shortcut)
+                if name=='Deck' and text=='Remove selected':
+                    self.remove_action=action
             if name == 'File':
                 menu.addSeparator()
                 self.legacy_effects_action = menu.addAction('Enable legacy effects')
@@ -1206,19 +1426,91 @@ class Creator(QMainWindow):
             self.deck_list.setCurrentRow(self.selected);self.deck_list.blockSignals(False)
             if hasattr(self,'deck_search'):
                 self.refresh_deck_filter()
+        self.project_library.sync()
         self.update_export_controls()
 
     def refresh_deck_filter(self,*args):
         query = self.deck_search.text().strip().casefold()
-        matched = 0
-        for index in range(self.deck_list.count()):
+        matching = []
+        for index, deck in enumerate(self.decks):
             item = self.deck_list.item(index)
-            visible = query in item.text().casefold()
-            item.setHidden(not visible)
-            matched += visible
-        total = self.deck_list.count()
-        self.deck_count.setText(f'{matched} of {total} decks' if query else
-                               f'{total} deck' if total==1 else f'{total} decks')
+            name = deck['name'] or 'Untitled deck'
+            matches = query in name.casefold()
+            if matches:
+                matching.append(index)
+            pinned = not matches and index == self.selected
+            item.setText(f'{name} · Selected' if pinned else name)
+            item.setToolTip(f'{name} is selected and outside the search results.' if pinned else name)
+            item.setHidden(not matches and not pinned)
+        matched,total = len(matching),self.deck_list.count()
+        if not query:
+            self.deck_count.setText(f'{total} deck' if total==1 else f'{total} decks')
+        elif self.selected not in matching:
+            count = f'{matched} of {total} match' if matched else 'No matches'
+            self.deck_count.setText(f'{count}. Showing the selected deck too.')
+        else:
+            self.deck_count.setText(f'{matched} of {total} match')
+
+    def update_artwork_prompt(self):
+        if not hasattr(self,'preview_prompt'):
+            return
+        deck=self.current()
+        chosen=deck.get('effect_chosen',any(deck['images']))
+        issue=artwork_issue(deck,for_export=True)
+        if not chosen and not any(deck['images']):
+            self.preview_action.setText('Choose an effect…')
+            self.preview_prompt_text.setText('')
+        elif issue:
+            _,_,label,path=issue
+            if path:
+                self.preview_prompt_text.setText(f'{Path(path).name} is missing.')
+                self.preview_action.setText(f'Relink {label.lower()}…')
+            else:
+                self.preview_prompt_text.setText('Choose a depth map for export, or select Flat artwork in Artwork.'
+                                                 if disc_tattoo.waiting_for_depth(deck) and issue[1]==1 else '')
+                self.preview_action.setText(f'Add {label.lower()}…')
+        self.preview_prompt_text.setVisible(bool(self.preview_prompt_text.text()))
+        self.preview_action.setEnabled(not self.busy)
+        self.preview_prompt.setVisible(not chosen and not any(deck['images']) or issue is not None)
+
+    def open_artwork_prompt(self):
+        deck = self.current()
+        if self.busy:
+            return
+        self.project_library.show_editor()
+        if not deck.get('effect_chosen',any(deck['images'])) and not any(deck['images']):
+            self.inspector_tabs.setCurrentWidget(self.info_scroll)
+            self.effect_picker.setFocus()
+            self.effect_picker.showPopup()
+            return
+        issue=artwork_issue(deck,for_export=True)
+        if not issue:
+            self.update_artwork_prompt()
+            return
+        self.relink_artwork(issue)
+
+    def relink_artwork(self,issue):
+        deck = self.current()
+        kind,index,label,path=issue
+        if kind=='piece':
+            self.inspector_tabs.setCurrentWidget(self.inspectors)
+            control=self.shaker_rows[index]['button']
+            self.inspectors.ensureWidgetVisible(control)
+            control.click()
+            return
+        self.inspector_tabs.setCurrentWidget(self.artwork_scroll)
+        if kind=='image':
+            self.artwork_scroll.ensureWidgetVisible(self.image_buttons[index])
+            self.choose(index)
+        elif kind=='middle':
+            self.artwork_scroll.ensureWidgetVisible(self.middle_panel)
+            self.choose_middle()
+        else:
+            replacement,_=QFileDialog.getOpenFileName(self,f'Relink {label.lower()}',
+                str(Path(path).parent) if path else '', 'Images (*.png *.jpg *.jpeg *.webp *.bmp)')
+            if replacement:
+                deck['extra_images'][index]=replacement
+                self.changed()
 
     def load_stock_cache(self,path,quiet=False):
         try:
@@ -1240,6 +1532,8 @@ class Creator(QMainWindow):
             self.render_reset()
 
     def apply_deck(self):
+        if self.placement_open:
+            self.close_placement()
         self.loading = True
         d = self.current()
         self.name.setText(d['name'])
@@ -1295,7 +1589,6 @@ class Creator(QMainWindow):
         for control,value in zip(self.layer_depth_controls,d.get('layer_depths',(.1,.45,.9))):control.set_value(value*100)
         self.wood_mode.setCurrentIndex(1 if d.get('wood_tint') else 0)
         self.intensity.set_value(d.get('wood_intensity',1)*100)
-        self.placement_open = False
         self.placement_index = None
         self.loading = False
         self.draw_tabs()
@@ -1305,6 +1598,7 @@ class Creator(QMainWindow):
 
     def update_mode(self):
         mode = self.mode.currentData()
+        self.spring_box.setVisible(mode == 'jiggle')
         if hasattr(self,'effect_picker'):
             self.link_transforms.blockSignals(True)
             self.link_transforms.setChecked(self.current().get('link_transforms',mode in ('depth','ghost','cd','legacy_cd')))
@@ -1325,6 +1619,8 @@ class Creator(QMainWindow):
         for i,label in enumerate(self.image_labels):
             label.setText('Depth map (optional for flat artwork)' if mode == 'cd' and i == 1 else names[i])
             self.image_names[i].setText(Path(self.current()['images'][i]).name if self.current()['images'][i] else '')
+            label.setBuddy(self.image_names[i])
+            self.image_buttons[i].setAccessibleName(f'Choose {label.text().lower()}')
             for w in (label,self.image_names[i],self.image_buttons[i]):
                 w.setVisible(i==0 or (mode not in ('gif','metal','glitch','glass','case','crystal','shaker') and not (mode=='neon' and self.neon_method.currentIndex()==1)))
         for w in (self.auto_button,self.auto_help):
@@ -1338,6 +1634,7 @@ class Creator(QMainWindow):
             self.loading=was_loading
         self.jiggle_box.setVisible(mode=='jiggle')
         self.shaker_box.setVisible(mode=='shaker')
+        self.shaker_toolbar.setVisible(mode=='shaker')
         if mode=='jiggle' and self.view_mode.currentText()!='3D':self.view_mode.setCurrentText('3D')
         self.case_haze.setEnabled(self.case_style.currentIndex()==0 and not self.busy)
         self.digital_box.setVisible(mode in ('eink','glitch'))
@@ -1518,13 +1815,15 @@ class Creator(QMainWindow):
     def rename(self):
         self.remember()
         self.tabs.setTabText(self.selected,self.name.text() or 'Untitled deck')
-        if hasattr(self,'deck_list') and self.deck_list.item(self.selected):self.deck_list.item(self.selected).setText(self.name.text() or 'Untitled deck')
         if hasattr(self,'deck_search'):
             self.refresh_deck_filter()
+        self.project_library.refresh_current()
+        self.update_export_controls()
 
     def add_deck(self):
         if self.busy:
             return
+        self.project_library.show_editor()
         self.remember()
         number = len(self.decks)+1
         while any(d['name']==f'My deck {number}' for d in self.decks):
@@ -1547,18 +1846,21 @@ class Creator(QMainWindow):
         self.apply_deck()
 
     def remove_deck(self,index):
-        if self.busy or len(self.decks)==1:
-            return
-        if QMessageBox.question(self,'Remove deck','Remove this deck from the workspace? Source images will be kept.')!=QMessageBox.Yes:
+        if self.busy or len(self.decks)==1 or not 0<=index<len(self.decks):
             return
         self.remember()
+        name = self.decks[index]['name'] or 'Untitled deck'
+        if QMessageBox.question(self,'Remove deck',f'Remove “{name}” from this project? Its source images will be kept.')!=QMessageBox.Yes:
+            return
         del self.decks[index]
-        self.selected = min(self.selected,len(self.decks)-1)
+        self.selected = max(0,min(self.selected-(index<self.selected),len(self.decks)-1))
         self.apply_deck()
 
     def choose(self,index):
         title = 'Choose Disc Tattoo depth map' if index==1 and self.current()['mode']=='cd' else 'Choose image'
-        path,_ = QFileDialog.getOpenFileName(self,title,'','Images (*.gif *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)')
+        existing = self.current()['images'][index]
+        location = str(Path(existing).parent) if existing else ''
+        path,_ = QFileDialog.getOpenFileName(self,title,location,'Images (*.gif *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)')
         if path:
             self.current()['images'][index] = path
             self.update_mode()
@@ -1610,7 +1912,13 @@ class Creator(QMainWindow):
                 self.large_board.stock_glass = None
                 self.large_board.update()
         self.update_inspectors()
-        self.status.setText('Updating preview…' if self.board.frame is not None else 'Preparing preview…')
+        self.update_artwork_prompt()
+        self.update_export_controls()
+        self.project_library.refresh_current()
+        if self.preview_prompt.isHidden():
+            self.status.setText('Updating preview…' if self.board.frame is not None else 'Preparing preview…')
+        else:
+            self.status.clear()
         self.preview_timer.start()
 
     def prepare(self):
@@ -1619,8 +1927,11 @@ class Creator(QMainWindow):
             return
         self.remember()
         d = copy.deepcopy(self.current())
-        if not d['images'][0] or (d['mode'] not in ('gif','metal','glitch','glass','case','crystal','jiggle','shaker','cd') and not (d['mode']=='neon' and d.get('neon',{}).get('selection')=='colour') and not all(d['images'])):
-            self.status.setText('Choose the images for this effect.')
+        issue=artwork_issue(d)
+        if issue:
+            self.update_artwork_prompt()
+            self.update_export_controls()
+            self.status.clear()
             self.make_thumbnail()
             return
         self.pending = (self.revision,d)
@@ -1762,7 +2073,9 @@ class Creator(QMainWindow):
     def poll(self):
         while not self.events.empty():
             kind,revision,result = self.events.get()
-            if kind=='export_preview':
+            if kind=='library_thumbnails':
+                self.project_library.receive_thumbnails(result)
+            elif kind=='export_preview':
                 self.texture_worker = False
                 self.export_preview.setEnabled(True)
                 source, decoded, error = result
@@ -2203,6 +2516,7 @@ class Creator(QMainWindow):
 
     def make_thumbnail(self):
         d = self.current()
+        self.project_library.refresh_current()
         custom = d.get('thumbnail')
         label={'cd':'DISC TATTOO','legacy_cd':'CD HOLOGRAM','liquid':'LIQUID','ghost':'GHOST RARE','depth':'DEPTH','layers':'PARALLAX','neon':'NEON','gif':'ANIMATED','metal':'METALLIC','ink':'INK FLOW','window':'WINDOW'}.get(d['mode'],'LENTICULAR')
         self.thumb_name.setText(Path(custom).name if custom else 'Automatic · transparent background + '+label)
@@ -2232,40 +2546,46 @@ class Creator(QMainWindow):
         self.make_thumbnail()
 
     def adjust_image(self):
-        self.placement_open = True
+        if self.busy or self.placement_open:
+            return
         self.inspector_tabs.setCurrentWidget(self.artwork_scroll)
-        self.update_inspectors()
+        self.preview_view_before_placement = self.view_mode.currentText()
+        self.preview_angle_before_placement = self.angle.value()
+        self.placement_open = self.board.edit_artwork = True
+        self.board.setCursor(Qt.SizeAllCursor)
+        self.view_mode.setCurrentText('2D')
+        self.view_mode.setEnabled(False)
+        self.placement.show()
+        self.adjust_button.hide()
         self.artwork_scroll.ensureWidgetVisible(self.placement)
         self.choose_placement(self.placement_choice.currentIndex())
+        self.board.setFocus()
+        self.render_reset()
 
     def close_placement(self):
-        self.placement_open = False
-        self.inspector_tabs.setCurrentWidget(self.inspectors)
-        self.update_inspectors()
+        if not self.placement_open:
+            return
+        self.placement_open = self.board.edit_artwork = False
+        self.board.unsetCursor()
+        self.view_mode.setEnabled(True)
+        if self.preview_view_before_placement == '2D':
+            self.angle.set_value(self.preview_angle_before_placement)
+        self.view_mode.setCurrentText(self.preview_view_before_placement)
+        self.placement.hide()
+        self.adjust_button.show()
+        if self.inspector_tabs.currentWidget() is self.artwork_scroll:
+            self.adjust_button.setFocus()
+        self.finish_placement()
+        self.render_reset()
 
     def update_inspectors(self):
         lens = self.current()['mode'] in ('depth','layers') and self.current().get('lenticular',True) and self.detail_toggle.isChecked()
         self.detail_box.setVisible(lens)
-        self.placement.setVisible(True)
-        if hasattr(self,'inspector_tabs'):
-            self.placement_open=self.inspector_tabs.currentWidget() is self.artwork_scroll
-            self.board.edit_artwork=self.placement_open
-            if self.placement_open and self.placement_index is None:self.choose_placement(self.placement_choice.currentIndex())
+        self.placement.setVisible(self.placement_open)
 
     def inspector_tab_changed(self,index):
-        editing = self.inspector_tabs.widget(index) is self.artwork_scroll
-        was_editing = self.board.edit_artwork
-        self.placement_open = self.board.edit_artwork = editing
-        self.board.setCursor(Qt.SizeAllCursor if editing else Qt.ArrowCursor)
-        if editing:
-            if not was_editing:
-                self.preview_view_before_placement = self.view_mode.currentText()
-            self.view_mode.setCurrentText('2D')
-            self.choose_placement(self.placement_choice.currentIndex())
-        elif was_editing:
-            self.view_mode.setCurrentText(self.preview_view_before_placement)
-            self.finish_placement()
-        self.view_mode.setEnabled(not editing)
+        if self.inspector_tabs.widget(index) is not self.artwork_scroll:
+            self.close_placement()
 
     def drag_artwork(self,dx,dy):
         if not self.placement_open or self.busy:return
@@ -2401,37 +2721,11 @@ def application():
         path = Path('C:/Windows/Fonts')/name
         if path.is_file():
             QFontDatabase.addApplicationFont(str(path))
-    app.setFont(QFont('Segoe UI',9))
+    font=app.font()
+    font.setFamily('Segoe UI')
+    app.setFont(font)
     app.setWindowIcon(QIcon(str(ROOT/'assets/app-icon.ico')))
     return app
-
-
-def shader_warning(parent):
-    from first_run import WARNING
-    marker = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Lenticular Deck Creator'/'shader-support-acknowledged.json'
-    try:
-        if json.loads(marker.read_text(encoding='utf8')).get('acknowledged') is True:
-            return True
-    except (OSError,ValueError,AttributeError):
-        pass
-    dialog = QDialog(parent)
-    dialog.setWindowTitle('Shader support required')
-    layout = QVBoxLayout(dialog)
-    label = QLabel(WARNING)
-    label.setAlignment(Qt.AlignCenter)
-    label.setWordWrap(True)
-    label.setMinimumWidth(560)
-    layout.addWidget(label)
-    button('Got it, chief',dialog.accept,layout)
-    if dialog.exec()!=QDialog.Accepted:
-        return False
-    try:
-        marker.parent.mkdir(parents=True,exist_ok=True)
-        marker.write_text(json.dumps({'acknowledged':True}),encoding='utf8')
-        return True
-    except OSError as exc:
-        QMessageBox.critical(parent,'Cannot save acknowledgement',str(exc))
-        return False
 
 
 def main():
@@ -2443,6 +2737,5 @@ def main():
     if len(sys.argv)==2 and Path(sys.argv[1]).suffix.lower()=='.json':
         try:window.load_project(sys.argv[1])
         except Exception as error:QMessageBox.warning(window,'Cannot open project',str(error))
-    if shader_warning(window):
-        window.show()
-        app.exec()
+    window.show()
+    app.exec()

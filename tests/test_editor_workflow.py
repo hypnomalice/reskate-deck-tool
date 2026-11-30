@@ -1,6 +1,7 @@
-import os,unittest
+import gc,os,unittest
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from unittest.mock import patch
+from PySide6.QtCore import QCoreApplication, QEvent
 from qt_ui import application,Creator
 
 class EditorWorkflowTests(unittest.TestCase):
@@ -9,7 +10,17 @@ class EditorWorkflowTests(unittest.TestCase):
         with patch.object(Creator,'check_updates',lambda self:None):self.w=Creator()
         self.w.decks[0]['mode']='cd';self.w.apply_deck();self.w.show();self.app.processEvents()
     def tearDown(self):
-        self.w.preview_timer.stop();self.w.poll_timer.stop();self.w.animation_timer.stop();self.w.baseline=self.w.workspace();self.w.close()
+        window = self.w
+        for timer in (window.preview_timer,window.poll_timer,window.animation_timer,
+                      window.spring_timer,window.shaker_timer):
+            timer.stop()
+        window.baseline = window.workspace()
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        self.app.processEvents()
+        del self.w,window
+        gc.collect()
     def test_transform_roundtrip_and_linked_depth(self):
         w=self.w;w.adjust_image();self.assertTrue(w.board.edit_artwork)
         w.positions['rotation'].spin.setValue(32.75);w.positions['zoom'].spin.setValue(675)
@@ -22,11 +33,11 @@ class EditorWorkflowTests(unittest.TestCase):
         self.assertAlmostEqual(w.positions['x'].value(),12)
     def test_static_preview_is_not_on_an_animation_timer(self):
         self.assertFalse(self.w.animation_timer.isActive())
-        self.assertEqual(self.w.preview_quality.currentText(),'Light preview')
+        self.assertEqual(self.w.preview_quality.currentText(),'Fast')
 
     def test_case_settings_fit_default_inspector(self):
         w=self.w;w.decks[0].update(mode='case',effect_chosen=True);w.apply_deck()
-        w.inspector_tabs.setCurrentIndex(1);self.app.processEvents()
+        w.inspector_tabs.setCurrentWidget(w.inspectors);self.app.processEvents()
         # Native transparency replaced the hidden legacy case inspector.
         self.assertTrue(w.transparency_box.isVisible())
         self.assertEqual(w.inspectors.horizontalScrollBar().maximum(),0)
@@ -40,7 +51,7 @@ class EditorWorkflowTests(unittest.TestCase):
         w.apply_deck()
         self.assertEqual(w.eink_span.value(),180)
     def test_cd_duplicate_controls_are_hidden(self):
-        self.w.inspector_tabs.setCurrentIndex(1);self.app.processEvents()
+        self.w.inspector_tabs.setCurrentWidget(self.w.inspectors);self.app.processEvents()
         self.assertFalse(self.w.strength.isVisible());self.assertFalse(self.w.convergence.isVisible())
         self.assertFalse(self.w.thumb_name.isVisible());self.assertFalse(self.w.pack_button.isVisible())
 

@@ -9,7 +9,7 @@ from board_preview import surface, texture_uv, rotate, DECK_THICKNESS, CAMERA_DI
 def draw_3d(painter, widget):
     key=(widget.width(),widget.height(),widget.yaw,widget.pitch,widget.frame.width(),widget.frame.height())
     if getattr(widget,'_surface_plan_key',None)!=key:
-        scale=min((widget.height()-62)/4.5,(widget.width()-52)/2.2)
+        scale=min((widget.height()-28)/4.5,(widget.width()-52)/2.2)
         @lru_cache(maxsize=None)
         def point(u,v,layer=0):
             x,y,z=surface(u,v)
@@ -67,6 +67,3 @@ def draw_3d(painter, widget):
             painter.drawLine(point(.04,axle)[0],point(.96,axle)[0])
         for u,v in mounting_ports():
             painter.drawEllipse(point(u,v)[0],2,2)
-    painter.setPen(QColor('#aeb7c1'))
-    painter.drawText(QRectF(10,widget.height()-29,widget.width()-20,22),Qt.AlignCenter,
-                     'Drag to orbit · Calibrated standard deck')

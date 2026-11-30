@@ -25,12 +25,13 @@ def install(owner,right):
     label=QLabel('Same movement as the board, enlarged. Drag the board or test a tilt; release and watch it settle.');label.setWordWrap(True);layout.addWidget(label)
     owner.spring_closeup=image;owner.spring_box=box;box.setMaximumWidth(360)
     row=QHBoxLayout();row.addWidget(owner.board,1);row.addWidget(box);right.addLayout(row,1)
+    owner.board_slot=row
     owner.spring_demo=None;owner.spring_clock=time.monotonic();owner.spring_identity=None
     timer=QTimer(owner);timer.setTimerType(Qt.PreciseTimer);timer.setInterval(16)
     timer.timeout.connect(lambda:tick(owner));timer.start();owner.spring_timer=timer
 
 def tick(owner):
-    active=owner.current()['mode']=='jiggle';owner.spring_box.setVisible(active)
+    active=owner.current()['mode']=='jiggle'
     now=time.monotonic();dt=now-owner.spring_clock;owner.spring_clock=now
     if not active or not owner.isVisible() or owner.isMinimized():return
     identity=(owner.selected,owner.current()['images'][0])
