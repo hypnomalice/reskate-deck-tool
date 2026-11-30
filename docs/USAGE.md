@@ -1,14 +1,16 @@
-# Using Deck Tool 2.0.0
+# Using Deck Tool 2.1.0
 
 1. Install SDEC 3.6.1 or newer and keep one copy enabled first in ReSkate's mod list.
-2. Extract the Windows tool ZIP and open ReSkate Deck Tool.exe.
+2. Download and run **ReSkate.Deck.Tool.exe** from [GitHub Releases](https://github.com/hypnomalice/reskate-deck-tool/releases/latest).
 3. Add a deck and choose its effect in **Info**. Add images in **Artwork**. Save the project to keep settings and image paths.
-4. Choose Mod ZIP, Install to game, or FBMOD. ZIP/direct installation asks for your game folder and a compatible Studio reskate_cli.exe on first use. The compiler must support `--board-loader-from-core` and is installed separately.
+4. Choose **Mod ZIP**, **Install to game**, or **FBMOD**, then use **Export deck** for the selected deck or **Export pack** for the full project. ZIP and direct installation ask for your game folder and a compatible Studio reskate_cli.exe on first use. The compiler must support `--board-loader-from-core` and is installed separately.
 5. Import the ZIP with the launcher, or close the game/launcher and use direct installation. Enable the exported pack alongside SDEC.
 
 For Shaker in Glass, choose a background and one to three PNG pieces. Set each piece's width, relative weight, collision shape and optional acrylic rim. Background blur and equipped grip tape are optional. PNG transparency defines an outline collision; a square image can use Rectangle. Pieces collide on one plane.
 
-Use Shake preview to see movement, Pause to inspect a pose, Dim background to see clear rims, and Reset pieces to restart the simulation. These view controls do not alter the authored deck. Save/reload retains piece settings and the grip choice.
+Use **All decks** to open the Project Library. Select a deck for a live preview, then choose **Edit this deck** or double-click its tile. The library keeps its search and scroll position when you return to the editor.
+
+Use **Shake** to see movement, **Pause** to inspect a pose, **Dim art** to see clear rims, and **Reset** to restart the preview simulation. Save and reopen to retain piece settings and the grip choice. Pieces hidden by reducing the count stay in the project and are left out of the export.
 
 A deck ZIP contains native content and settings, not another copy of SDEC or a separate physics plugin. Share that ZIP with recipients who have the required core. They do not need the tool or compiler.
 

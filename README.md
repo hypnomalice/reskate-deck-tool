@@ -1,16 +1,18 @@
-# ReSkate Deck Tool 2.0.0
+# ReSkate Deck Tool 2.1.0
 
 Create and export effect decks for ReSkate. Install **SDEC 3.6.1 or newer** separately and keep one copy enabled first in your mod list. Deck exports contain artwork and settings; SDEC supplies the shared effects and motion controllers.
 
 ## Windows download
 
-Extract the Windows ZIP and run **ReSkate Deck Tool.exe**. Python is not required. The download includes the native libraries used by the animated preview.
+Download and run [ReSkate.Deck.Tool.exe](https://github.com/hypnomalice/reskate-deck-tool/releases/latest/download/ReSkate.Deck.Tool.exe) on Windows x64. The standalone download includes Python and the native libraries used by the animated preview.
 
-The editor opens in 3D. **Info** has the effect picker, deck name, author and thumbnail. The searchable deck list can collapse to give the viewport more room. Artwork placement uses a temporary 2D view.
+The editor opens in 3D with **Info**, **Artwork**, **Effects**, and **Finish**. **Info** has the effect picker, deck name, author and thumbnail. The searchable deck list can collapse to give the viewport more room. Use **Place artwork** to edit placement in a temporary 2D view.
+
+Choose **All decks** to browse the Project Library. Select a tile for a live preview, then double-click it or choose **Edit this deck**. The library remembers its search and scroll position while you edit.
 
 With a [local stock cache](docs/build-windows.md#optional-local-stock-preview-cache), the 3D viewport uses your installation’s stock deck, trucks and wheels. Display Glass and the frosted artwork case preview the shell and recessed artwork on separate surfaces. The download uses the built-in 3D preview until a local cache is available. Lighting is approximate.
 
-Choose **Mod ZIP**, **Install to game**, or **FBMOD** in Export as. On the first ZIP or direct installation, select your game folder and a shader-capable Studio **reskate_cli.exe** supporting `--board-loader-from-core`. Studio and its compiler are separate prerequisites; they are not bundled or downloaded by this tool. Older compilers are skipped during automatic selection. Change these paths later in **File > Export setup**.
+Choose **Mod ZIP**, **Install to game**, or **FBMOD** in the project toolbar. **Export deck** uses the selected deck. **Export pack** includes every deck in the project, including decks outside the current search. On the first ZIP or direct installation, select your game folder and a separately installed shader-capable Studio **reskate_cli.exe** supporting `--board-loader-from-core`. Older compilers are skipped during automatic selection. Change these paths later in **File > Export setup**.
 
 Import a generated ZIP through the ReSkate launcher, or extract its single mod folder into Mods. Close the game and launcher before direct installation. The tool backs up intact exports before updating them and refuses to replace unrelated or edited files.
 
@@ -40,7 +42,7 @@ Shaker decks require Mod ZIP or Install to game export; bare FBMOD export is not
 
 Clear acrylic rims are optional, with per-piece width from 0-5 mm and strength from 0-100%. Rim width contributes to the collision outline; strength changes appearance. Internal background blur defaults to zero. **Use equipped grip tape** is optional and preserves the user's selected grip design and stock alignment.
 
-The moving preview runs the same Luau solver as SDEC. **Shake preview** applies container acceleration; **Pause**, **Dim background** and **Reset pieces** help inspect the effect. These inspection controls do not change saved deck settings. Lighting, reflections and the preview deck shape are approximate.
+The moving preview runs the same Luau solver as SDEC. Use **Shake**, **Pause**, **Dim art**, and **Reset** above the viewport to inspect the effect. Reducing the piece count keeps the artwork and settings of hidden pieces in the project. The export includes the active pieces. Lighting, reflections and the preview deck shape are approximate.
 
 ## Other effects
 
@@ -52,4 +54,4 @@ Save a project to retain image paths, placement and effect settings. Re-export t
 
 The release was checked on Windows x64 with the current ReSkate Dev installation. Cross-platform behavior and general multiplayer visibility have not been established. FitCheck capture of transparent decks is a known limitation. The preview is a guide; inspect your deck in-game before sharing it.
 
-See [usage instructions](docs/USAGE.md), [2.0.0 release notes](docs/release-2.0.0.md), and [Windows source build instructions](docs/build-windows.md). Licences and third-party notices accompany the download.
+See [usage instructions](docs/USAGE.md), [2.1.0 release notes](docs/release-2.1.0.md), and [Windows source build instructions](docs/build-windows.md). Licences and third-party notices accompany the download.
